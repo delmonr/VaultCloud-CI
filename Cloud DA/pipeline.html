@@ -1,0 +1,905 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VaultCloud — CI/CD Pipeline Dashboard</title>
+  <meta name="description" content="Jenkins & GitHub Actions deployment pipeline visualization for VaultCloud password manager." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet" />
+
+  <style>
+    /* ── Reset & Tokens ───────────────────────────────────── */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg:           #0a0d14;
+      --panel:        #111827;
+      --panel2:       #1a2235;
+      --border:       #1e2d45;
+      --border-glow:  #2563eb44;
+      --text:         #e2e8f0;
+      --muted:        #64748b;
+      --accent:       #3b82f6;
+      --accent2:      #6366f1;
+      --success:      #22c55e;
+      --warning:      #f59e0b;
+      --danger:       #ef4444;
+      --security:     #a855f7;
+      --lint:         #06b6d4;
+      --build:        #f97316;
+      --test:         #eab308;
+      --staging:      #f59e0b;
+      --prod:         #22c55e;
+
+      --r: 12px;
+      --r-sm: 8px;
+      --shadow: 0 4px 24px #0007;
+    }
+
+    html { scroll-behavior: smooth; }
+    body {
+      font-family: 'Inter', sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+
+    /* ── Animated BG grid ────────────────────────────────── */
+    .bg-grid {
+      position: fixed; inset: 0; z-index: 0;
+      background-image:
+        linear-gradient(rgba(59,130,246,.04) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(59,130,246,.04) 1px, transparent 1px);
+      background-size: 40px 40px;
+      pointer-events: none;
+    }
+    .bg-orb {
+      position: fixed; border-radius: 50%; filter: blur(120px);
+      pointer-events: none; z-index: 0; opacity: .18;
+    }
+    .bg-orb.a { width:600px;height:600px;background:#3b82f6;top:-200px;left:-200px; }
+    .bg-orb.b { width:500px;height:500px;background:#6366f1;bottom:-150px;right:-150px; }
+
+    /* ── Layout ──────────────────────────────────────────── */
+    .container { max-width: 1280px; margin: 0 auto; padding: 0 24px; position: relative; z-index: 1; }
+
+    /* ── Header ──────────────────────────────────────────── */
+    header {
+      padding: 32px 0 24px;
+      border-bottom: 1px solid var(--border);
+    }
+    .header-inner {
+      display: flex; align-items: center; gap: 20px;
+      flex-wrap: wrap;
+    }
+    .logo-badge {
+      display: flex; align-items: center; gap: 12px;
+    }
+    .logo-icon {
+      width: 48px; height: 48px; border-radius: 12px;
+      background: linear-gradient(135deg, #3b82f6, #6366f1);
+      display: flex; align-items: center; justify-content: center;
+      font-size: 24px; box-shadow: 0 0 24px #3b82f644;
+    }
+    .logo-text h1 { font-size: 1.5rem; font-weight: 800; letter-spacing: -.5px; }
+    .logo-text h1 span { color: var(--accent); }
+    .logo-text p { font-size: .8rem; color: var(--muted); }
+
+    .header-meta { margin-left: auto; display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+    .meta-chip {
+      display: flex; align-items: center; gap: 6px;
+      padding: 6px 14px; border-radius: 999px;
+      background: var(--panel2); border: 1px solid var(--border);
+      font-size: .78rem; color: var(--muted);
+    }
+    .meta-chip .dot { width: 8px; height: 8px; border-radius: 50%; }
+    .dot-green { background: var(--success); box-shadow: 0 0 8px var(--success); animation: pulse 2s infinite; }
+    .dot-blue  { background: var(--accent);  }
+    @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.4} }
+
+    /* ── Trigger bar ─────────────────────────────────────── */
+    .trigger-bar {
+      margin: 28px 0 0;
+      display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
+    }
+    .trigger-label { font-size: .75rem; color: var(--muted); text-transform: uppercase; letter-spacing: 1px; }
+    .trigger-chips { display: flex; gap: 8px; flex-wrap: wrap; }
+    .trigger-chip {
+      padding: 5px 14px; border-radius: 999px; font-size: .78rem; font-weight: 600;
+      border: 1px solid; cursor: default; transition: all .2s;
+    }
+    .tc-push   { color: var(--accent);  border-color: var(--accent);  background: #3b82f610; }
+    .tc-pr     { color: var(--warning); border-color: var(--warning); background: #f59e0b10; }
+    .tc-manual { color: var(--success); border-color: var(--success); background: #22c55e10; }
+    .tc-cron   { color: var(--security);border-color:var(--security); background: #a855f710; }
+    .trigger-chip:hover { transform: translateY(-1px); filter: brightness(1.2); }
+
+    /* ── Section headings ────────────────────────────────── */
+    .section { margin-top: 40px; }
+    .section-title {
+      font-size: .7rem; text-transform: uppercase; letter-spacing: 2px;
+      color: var(--muted); margin-bottom: 16px;
+      display: flex; align-items: center; gap: 10px;
+    }
+    .section-title::after {
+      content: ''; flex: 1; height: 1px; background: var(--border);
+    }
+
+    /* ── Pipeline flow ───────────────────────────────────── */
+    .pipeline-flow {
+      display: flex; flex-direction: column; gap: 0;
+      position: relative;
+    }
+
+    /* ── Connector line ──────────────────────────────────── */
+    .connector {
+      display: flex; justify-content: center; height: 36px;
+      position: relative;
+    }
+    .connector::after {
+      content: '';
+      position: absolute; top: 0; left: 50%;
+      width: 2px; height: 100%;
+      background: linear-gradient(to bottom, var(--border), transparent);
+    }
+    .connector-arrow {
+      position: absolute; bottom: 2px; left: calc(50% - 6px);
+      width: 12px; height: 12px;
+      border-right: 2px solid var(--border);
+      border-bottom: 2px solid var(--border);
+      transform: rotate(45deg);
+    }
+
+    /* ── Stage card ──────────────────────────────────────── */
+    .stage-card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: var(--r);
+      overflow: hidden;
+      transition: transform .25s, box-shadow .25s, border-color .25s;
+      cursor: pointer;
+    }
+    .stage-card:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 8px 32px #0009;
+      border-color: var(--stage-color, var(--accent));
+    }
+    .stage-card.active { border-color: var(--stage-color); box-shadow: 0 0 0 1px var(--stage-color), var(--shadow); }
+
+    .stage-header {
+      display: flex; align-items: center; gap: 14px;
+      padding: 18px 22px;
+      border-bottom: 1px solid var(--border);
+      background: linear-gradient(90deg, color-mix(in srgb, var(--stage-color) 8%, transparent), transparent);
+    }
+    .stage-number {
+      width: 34px; height: 34px; border-radius: 50%;
+      background: color-mix(in srgb, var(--stage-color) 20%, var(--panel2));
+      border: 2px solid var(--stage-color);
+      display: flex; align-items: center; justify-content: center;
+      font-size: .8rem; font-weight: 700; color: var(--stage-color);
+      flex-shrink: 0;
+    }
+    .stage-title-group { flex: 1; }
+    .stage-title { font-size: 1rem; font-weight: 700; }
+    .stage-subtitle { font-size: .75rem; color: var(--muted); margin-top: 2px; }
+    .stage-badge {
+      padding: 3px 10px; border-radius: 999px; font-size: .7rem; font-weight: 700;
+      background: color-mix(in srgb, var(--stage-color) 15%, transparent);
+      color: var(--stage-color); border: 1px solid color-mix(in srgb, var(--stage-color) 30%, transparent);
+      flex-shrink: 0;
+    }
+    .stage-status-icon { font-size: 1.2rem; flex-shrink: 0; }
+
+    /* ── Steps list ──────────────────────────────────────── */
+    .stage-steps {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+      gap: 1px;
+      background: var(--border);
+    }
+    .step-item {
+      background: var(--panel);
+      padding: 14px 18px;
+      display: flex; align-items: flex-start; gap: 10px;
+      transition: background .2s;
+    }
+    .step-item:hover { background: var(--panel2); }
+    .step-icon {
+      width: 28px; height: 28px; border-radius: 8px;
+      background: color-mix(in srgb, var(--stage-color) 12%, var(--panel2));
+      display: flex; align-items: center; justify-content: center;
+      font-size: .85rem; flex-shrink: 0; margin-top: 1px;
+    }
+    .step-info { flex: 1; }
+    .step-name { font-size: .82rem; font-weight: 600; }
+    .step-desc { font-size: .72rem; color: var(--muted); margin-top: 3px; line-height: 1.5; }
+    .step-tag {
+      display: inline-block; margin-top: 4px;
+      padding: 1px 7px; border-radius: 4px; font-size: .65rem; font-weight: 600;
+      background: color-mix(in srgb, var(--stage-color) 12%, transparent);
+      color: var(--stage-color);
+    }
+
+    /* ── Parallel badge ──────────────────────────────────── */
+    .parallel-hint {
+      display: flex; align-items: center; gap: 8px; justify-content: center;
+      padding: 8px; font-size: .72rem; color: var(--muted);
+      border-top: 1px solid var(--border);
+    }
+    .parallel-hint span { color: var(--stage-color); font-weight: 600; }
+
+    /* ── Branch deploy split ─────────────────────────────── */
+    .deploy-split {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 16px;
+    }
+    @media(max-width: 700px) { .deploy-split { grid-template-columns: 1fr; } }
+
+    /* ── Legend ──────────────────────────────────────────── */
+    .legend {
+      margin-top: 40px;
+      display: flex; gap: 24px; flex-wrap: wrap;
+      padding: 18px 22px;
+      background: var(--panel); border: 1px solid var(--border); border-radius: var(--r);
+    }
+    .legend-item { display: flex; align-items: center; gap: 8px; font-size: .78rem; color: var(--muted); }
+    .legend-dot { width: 10px; height: 10px; border-radius: 50%; }
+
+    /* ── Flow summary ────────────────────────────────────── */
+    .flow-summary {
+      margin-top: 16px;
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px;
+    }
+    .summary-card {
+      background: var(--panel); border: 1px solid var(--border); border-radius: var(--r-sm);
+      padding: 16px 18px; text-align: center;
+      transition: transform .2s, border-color .2s;
+    }
+    .summary-card:hover { transform: translateY(-2px); border-color: var(--accent); }
+    .summary-card .num { font-size: 2rem; font-weight: 800; color: var(--accent); letter-spacing: -1px; }
+    .summary-card .lbl { font-size: .75rem; color: var(--muted); margin-top: 2px; }
+
+    /* ── Code snippet ────────────────────────────────────── */
+    .code-panel {
+      margin-top: 40px; background: #090d16;
+      border: 1px solid var(--border); border-radius: var(--r);
+      overflow: hidden;
+    }
+    .code-header {
+      display: flex; align-items: center; gap: 10px;
+      padding: 12px 18px; background: var(--panel2);
+      border-bottom: 1px solid var(--border);
+    }
+    .code-dots { display: flex; gap: 6px; }
+    .code-dot { width: 12px; height: 12px; border-radius: 50%; }
+    .cd-r { background: #ef4444; } .cd-y { background: #f59e0b; } .cd-g { background: #22c55e; }
+    .code-filename { font-family: 'JetBrains Mono', monospace; font-size: .78rem; color: var(--muted); }
+    .code-body {
+      padding: 20px 24px; font-family: 'JetBrains Mono', monospace;
+      font-size: .78rem; line-height: 1.8;
+      overflow-x: auto; color: #a8b9cc;
+      max-height: 360px; overflow-y: auto;
+    }
+    .code-body::-webkit-scrollbar { width: 6px; height: 6px; }
+    .code-body::-webkit-scrollbar-track { background: #090d16; }
+    .code-body::-webkit-scrollbar-thumb { background: var(--border); border-radius: 99px; }
+
+    .ck { color: #61dafb; } /* keyword */
+    .cs { color: #98c379; } /* string */
+    .cc { color: #5c6370; font-style: italic; } /* comment */
+    .cf { color: #e06c75; } /* function */
+    .cn { color: #d19a66; } /* number */
+    .cm { color: #c678dd; } /* method */
+
+    /* ── Footer ──────────────────────────────────────────── */
+    footer {
+      margin-top: 48px; padding: 24px 0;
+      border-top: 1px solid var(--border);
+      text-align: center; font-size: .75rem; color: var(--muted);
+    }
+
+    /* ── Animated run button ─────────────────────────────── */
+    .run-btn {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 10px 22px; border-radius: 999px; border: none; cursor: pointer;
+      font-family: inherit; font-size: .85rem; font-weight: 700;
+      background: linear-gradient(90deg, #3b82f6, #6366f1);
+      color: #fff; transition: all .25s;
+      box-shadow: 0 0 24px #3b82f655;
+    }
+    .run-btn:hover { transform: translateY(-2px) scale(1.03); box-shadow: 0 0 36px #3b82f688; }
+    .run-btn:active { transform: scale(.97); }
+
+    /* ── Simulate animation ──────────────────────────────── */
+    .stage-card.running .stage-status-icon::after {
+      content: '⏳'; display: inline-block; animation: spin 1s linear infinite;
+    }
+    @keyframes spin { from{transform:rotate(0)} to{transform:rotate(360deg)} }
+
+    @keyframes slideIn {
+      from { opacity: 0; transform: translateY(20px); }
+      to   { opacity: 1; transform: translateY(0); }
+    }
+    .stage-card { animation: slideIn .4s ease both; }
+    .stage-card:nth-child(1) { animation-delay: .05s; }
+    .stage-card:nth-child(2) { animation-delay: .10s; }
+    .stage-card:nth-child(3) { animation-delay: .15s; }
+    .stage-card:nth-child(4) { animation-delay: .20s; }
+    .stage-card:nth-child(5) { animation-delay: .25s; }
+  </style>
+</head>
+
+<body>
+<div class="bg-grid"></div>
+<div class="bg-orb a"></div>
+<div class="bg-orb b"></div>
+
+<div class="container">
+
+  <!-- ── Header ──────────────────────────────────────── -->
+  <header>
+    <div class="header-inner">
+      <div class="logo-badge">
+        <div class="logo-icon">🛡️</div>
+        <div class="logo-text">
+          <h1>Vault<span>Cloud</span> Pipeline</h1>
+          <p>Jenkins Declarative Pipeline · Deployment Dashboard</p>
+        </div>
+      </div>
+      <div class="header-meta">
+        <div class="meta-chip">
+          <div class="dot dot-green"></div>
+          Pipeline Active
+        </div>
+        <div class="meta-chip">
+          <div class="dot dot-blue"></div>
+          Build #42
+        </div>
+        <div class="meta-chip">🌿 main</div>
+        <button class="run-btn" onclick="simulateRun()">▶ Simulate Run</button>
+      </div>
+    </div>
+
+    <!-- Trigger Bar -->
+    <div class="trigger-bar">
+      <span class="trigger-label">Triggers</span>
+      <div class="trigger-chips">
+        <span class="trigger-chip tc-push">⬆ Push → main / develop</span>
+        <span class="trigger-chip tc-pr">🔀 Pull Request</span>
+        <span class="trigger-chip tc-manual">🖱 Manual Dispatch</span>
+        <span class="trigger-chip tc-cron">⏱ Poll SCM H/5</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- ── Summary Stats ────────────────────────────── -->
+  <div class="section">
+    <div class="section-title">Pipeline Overview</div>
+    <div class="flow-summary">
+      <div class="summary-card">
+        <div class="num">6</div>
+        <div class="lbl">Total Stages</div>
+      </div>
+      <div class="summary-card">
+        <div class="num">14</div>
+        <div class="lbl">Parallel Steps</div>
+      </div>
+      <div class="summary-card">
+        <div class="num">2</div>
+        <div class="lbl">Deploy Targets</div>
+      </div>
+      <div class="summary-card">
+        <div class="num">~8m</div>
+        <div class="lbl">Avg Build Time</div>
+      </div>
+      <div class="summary-card">
+        <div class="num">30d</div>
+        <div class="lbl">Artifact Retention</div>
+      </div>
+      <div class="summary-card">
+        <div class="num">☁️</div>
+        <div class="lbl">Netlify Deploy</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── Pipeline Flow ─────────────────────────── -->
+  <div class="section">
+    <div class="section-title">Deployment Pipeline</div>
+    <div class="pipeline-flow">
+
+      <!-- ── STAGE 1: CHECKOUT ──────────────────── -->
+      <div class="stage-card" id="stage-1" style="--stage-color: var(--accent);" onclick="toggleStage(this)">
+        <div class="stage-header">
+          <div class="stage-number">1</div>
+          <div class="stage-title-group">
+            <div class="stage-title">📥 Source Checkout</div>
+            <div class="stage-subtitle">Clone repository · Extract git metadata</div>
+          </div>
+          <div class="stage-badge">SEQUENTIAL</div>
+          <div class="stage-status-icon" id="si-1">⚪</div>
+        </div>
+        <div class="stage-steps">
+          <div class="step-item">
+            <div class="step-icon">🔗</div>
+            <div class="step-info">
+              <div class="step-name">Git SCM Checkout</div>
+              <div class="step-desc">Clone from GitHub with full history depth</div>
+              <span class="step-tag">GitSCM</span>
+            </div>
+          </div>
+          <div class="step-item">
+            <div class="step-icon">🏷️</div>
+            <div class="step-info">
+              <div class="step-name">Metadata Extraction</div>
+              <div class="step-desc">Short commit hash · commit message · build timestamp</div>
+              <span class="step-tag">env vars</span>
+            </div>
+          </div>
+          <div class="step-item">
+            <div class="step-icon">🌿</div>
+            <div class="step-info">
+              <div class="step-name">Branch Detection</div>
+              <div class="step-desc">Determines staging vs production deployment path</div>
+              <span class="step-tag">GIT_BRANCH</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="connector"><div class="connector-arrow"></div></div>
+
+      <!-- ── STAGE 2: SECURITY SCAN ─────────────── -->
+      <div class="stage-card" id="stage-2" style="--stage-color: var(--security);" onclick="toggleStage(this)">
+        <div class="stage-header">
+          <div class="stage-number">2</div>
+          <div class="stage-title-group">
+            <div class="stage-title">🔐 Security Scan</div>
+            <div class="stage-subtitle">Vulnerability · Secrets · XSS · CSP checks (parallel)</div>
+          </div>
+          <div class="stage-badge">PARALLEL ×4</div>
+          <div class="stage-status-icon" id="si-2">⚪</div>
+        </div>
+        <div class="stage-steps">
+          <div class="step-item">
+            <div class="step-icon">🔎</div>
+            <div class="step-info">
+              <div class="step-name">Retire.js Scan</div>
+              <div class="step-desc">Detect vulnerable JavaScript library versions</div>
+              <span class="step-tag">retire --path .</span>
+            </div>
+          </div>
+          <div class="step-item">
+            <div class="step-icon">🔑</div>
+            <div class="step-info">
+              <div class="step-name">Secret Detection</div>
+              <div class="step-desc">Scan for hardcoded passwords, API keys, AWS tokens</div>
+              <span class="step-tag">grep regex</span>
+            </div>
+          </div>
+          <div class="step-item">
+            <div class="step-icon">🛡️</div>
+            <div class="step-info">
+              <div class="step-name">XSS Vector Check</div>
+              <div class="step-desc">Detect unsafe innerHTML=userInput and eval() calls</div>
+              <span class="step-tag">js/ scan</span>
+            </div>
+          </div>
+          <div class="step-item">
+            <div class="step-icon">🪖</div>
+            <div class="step-info">
+              <div class="step-name">CSP Header Audit</div>
+              <div class="step-desc">Verify Content-Security-Policy meta tag in index.html</div>
+              <span class="step-tag">netlify.toml</span>
+            </div>
+          </div>
+        </div>
+        <div class="parallel-hint">⚡ All 4 sub-stages run <span>in parallel</span> simultaneously</div>
+      </div>
+
+      <div class="connector"><div class="connector-arrow"></div></div>
+
+      <!-- ── STAGE 3: LINT ──────────────────────── -->
+      <div class="stage-card" id="stage-3" style="--stage-color: var(--lint);" onclick="toggleStage(this)">
+        <div class="stage-header">
+          <div class="stage-number">3</div>
+          <div class="stage-title-group">
+            <div class="stage-title">🧹 Lint & Validate</div>
+            <div class="stage-subtitle">JS · CSS · HTML quality checks (parallel)</div>
+          </div>
+          <div class="stage-badge">PARALLEL ×4</div>
+          <div class="stage-status-icon" id="si-3">⚪</div>
+        </div>
+        <div class="stage-steps">
+          <div class="step-item">
+            <div class="step-icon">📜</div>
+            <div class="step-info">
+              <div class="step-name">ESLint — JavaScript</div>
+              <div class="step-desc">No eval, no-implied-eval, no-new-func rules enforced on js/</div>
+              <span class="step-tag">eslint js/</span>
+            </div>
+          </div>
+          <div class="step-item">
+            <div class="step-icon">🎨</div>
+            <div class="step-info">
+              <div class="step-name">Stylelint — CSS</div>
+              <div class="step-desc">Invalid hex colors, duplicate selectors on css/</div>
+              <span class="step-tag">stylelint css/**</span>
+            </div>
+          </div>
+          <div class="step-item">
+            <div class="step-icon">📄</div>
+            <div class="step-info">
+              <div class="step-name">HTMLHint — HTML</div>
+              <div class="step-desc">Validate index.html using .htmlhintrc config rules</div>
+              <span class="step-tag">htmlhint</span>
+            </div>
+          </div>
+          <div class="step-item">
+            <div class="step-icon">📦</div>
+            <div class="step-info">
+              <div class="step-name">File Size Guard</div>
+              <div class="step-desc">Warn if any JS file exceeds 500 KB bundle limit</div>
+              <span class="step-tag">stat -c%s</span>
+            </div>
+          </div>
+        </div>
+        <div class="parallel-hint">⚡ All 4 sub-stages run <span>in parallel</span> simultaneously</div>
+      </div>
+
+      <div class="connector"><div class="connector-arrow"></div></div>
+
+      <!-- ── STAGE 4: BUILD ─────────────────────── -->
+      <div class="stage-card" id="stage-4" style="--stage-color: var(--build);" onclick="toggleStage(this)">
+        <div class="stage-header">
+          <div class="stage-number">4</div>
+          <div class="stage-title-group">
+            <div class="stage-title">🏗️ Build & Optimize</div>
+            <div class="stage-subtitle">Minify · Fingerprint · Bundle · Archive artifact</div>
+          </div>
+          <div class="stage-badge">SEQUENTIAL</div>
+          <div class="stage-status-icon" id="si-4">⚪</div>
+        </div>
+        <div class="stage-steps">
+          <div class="step-item">
+            <div class="step-icon">⚡</div>
+            <div class="step-info">
+              <div class="step-name">Minify JS (UglifyJS)</div>
+              <div class="step-desc">Compress + mangle all js/*.js → dist/js/ with source maps</div>
+              <span class="step-tag">uglify-js</span>
+            </div>
+          </div>
+          <div class="step-item">
+            <div class="step-icon">🎨</div>
+            <div class="step-info">
+              <div class="step-name">Minify CSS (clean-css)</div>
+              <div class="step-desc">Optimise all css/*.css → dist/css/ with size reporting</div>
+              <span class="step-tag">clean-css-cli</span>
+            </div>
+          </div>
+          <div class="step-item">
+            <div class="step-icon">📄</div>
+            <div class="step-info">
+              <div class="step-name">Minify HTML</div>
+              <div class="step-desc">Strip whitespace, comments, optional tags → dist/index.html</div>
+              <span class="step-tag">html-minifier-terser</span>
+            </div>
+          </div>
+          <div class="step-item">
+            <div class="step-icon">🔑</div>
+            <div class="step-info">
+              <div class="step-name">Cache-bust Fingerprints</div>
+              <div class="step-desc">MD5 hash appended to asset filenames for CDN cache control</div>
+              <span class="step-tag">md5sum</span>
+            </div>
+          </div>
+          <div class="step-item">
+            <div class="step-icon">📋</div>
+            <div class="step-info">
+              <div class="step-name">Build Manifest JSON</div>
+              <div class="step-desc">app · version · branch · commit · buildTime · buildNumber</div>
+              <span class="step-tag">build-manifest.json</span>
+            </div>
+          </div>
+          <div class="step-item">
+            <div class="step-icon">📦</div>
+            <div class="step-info">
+              <div class="step-name">Archive Artifact</div>
+              <div class="step-desc">Archive dist/** in Jenkins for 30-day retention + downstream use</div>
+              <span class="step-tag">archiveArtifacts</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="connector"><div class="connector-arrow"></div></div>
+
+      <!-- ── STAGE 5: SMOKE TESTS ───────────────── -->
+      <div class="stage-card" id="stage-5" style="--stage-color: var(--test);" onclick="toggleStage(this)">
+        <div class="stage-header">
+          <div class="stage-number">5</div>
+          <div class="stage-title-group">
+            <div class="stage-title">🧪 Smoke Tests</div>
+            <div class="stage-subtitle">HTTP · Title · JS · CSS · Security marker · Manifest (skippable)</div>
+          </div>
+          <div class="stage-badge">CONDITIONAL</div>
+          <div class="stage-status-icon" id="si-5">⚪</div>
+        </div>
+        <div class="stage-steps">
+          <div class="step-item">
+            <div class="step-icon">🚀</div>
+            <div class="step-info">
+              <div class="step-name">Test 1 — HTTP 200</div>
+              <div class="step-desc">App loads at localhost:3000 → curl returns 200 OK</div>
+              <span class="step-tag">curl</span>
+            </div>
+          </div>
+          <div class="step-item">
+            <div class="step-icon">🔤</div>
+            <div class="step-info">
+              <div class="step-name">Test 2 — App Title</div>
+              <div class="step-desc">Verify "VaultCloud" branding present in served HTML</div>
+              <span class="step-tag">grep</span>
+            </div>
+          </div>
+          <div class="step-item">
+            <div class="step-icon">📜</div>
+            <div class="step-info">
+              <div class="step-name">Test 3 — JS Assets</div>
+              <div class="step-desc">Minified JS files are accessible at expected URLs</div>
+              <span class="step-tag">HTTP 200</span>
+            </div>
+          </div>
+          <div class="step-item">
+            <div class="step-icon">🎨</div>
+            <div class="step-info">
+              <div class="step-name">Test 4 — CSS Assets</div>
+              <div class="step-desc">Minified CSS files are accessible at expected URLs</div>
+              <span class="step-tag">HTTP 200</span>
+            </div>
+          </div>
+          <div class="step-item">
+            <div class="step-icon">🔐</div>
+            <div class="step-info">
+              <div class="step-name">Test 5 — AES-256 Marker</div>
+              <div class="step-desc">Security feature marker present in app HTML output</div>
+              <span class="step-tag">grep AES-256</span>
+            </div>
+          </div>
+          <div class="step-item">
+            <div class="step-icon">📋</div>
+            <div class="step-info">
+              <div class="step-name">Test 6 — Build Manifest</div>
+              <div class="step-desc">build-manifest.json exists and is readable</div>
+              <span class="step-tag">-f check</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="connector"><div class="connector-arrow"></div></div>
+
+      <!-- ── STAGE 6: DEPLOY (split) ────────────── -->
+      <div class="deploy-split">
+
+        <!-- 6a Staging -->
+        <div class="stage-card" id="stage-6a" style="--stage-color: var(--staging);" onclick="toggleStage(this)">
+          <div class="stage-header">
+            <div class="stage-number">6a</div>
+            <div class="stage-title-group">
+              <div class="stage-title">🟡 Deploy → Staging</div>
+              <div class="stage-subtitle">Branch: develop · Manual: staging</div>
+            </div>
+            <div class="stage-badge">GATED</div>
+            <div class="stage-status-icon" id="si-6a">⚪</div>
+          </div>
+          <div class="stage-steps">
+            <div class="step-item">
+              <div class="step-icon">🏷️</div>
+              <div class="step-info">
+                <div class="step-name">Inject Staging Banner</div>
+                <div class="step-desc">Adds yellow "STAGING ENVIRONMENT" ribbon with build number</div>
+                <span class="step-tag">sed index.html</span>
+              </div>
+            </div>
+            <div class="step-item">
+              <div class="step-icon">☁️</div>
+              <div class="step-info">
+                <div class="step-name">Netlify Deploy (Preview)</div>
+                <div class="step-desc">netlify deploy --dir dist/ → Preview URL (no --prod flag)</div>
+                <span class="step-tag">netlify-cli</span>
+              </div>
+            </div>
+            <div class="step-item">
+              <div class="step-icon">📊</div>
+              <div class="step-info">
+                <div class="step-name">Deployment Summary</div>
+                <div class="step-desc">Print env · build # · commit · branch to console</div>
+                <span class="step-tag">echo</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 6b Production -->
+        <div class="stage-card" id="stage-6b" style="--stage-color: var(--prod);" onclick="toggleStage(this)">
+          <div class="stage-header">
+            <div class="stage-number">6b</div>
+            <div class="stage-title-group">
+              <div class="stage-title">🟢 Deploy → Production</div>
+              <div class="stage-subtitle">Branch: main · Manual: production</div>
+            </div>
+            <div class="stage-badge">APPROVAL</div>
+            <div class="stage-status-icon" id="si-6b">⚪</div>
+          </div>
+          <div class="stage-steps">
+            <div class="step-item">
+              <div class="step-icon">🚨</div>
+              <div class="step-info">
+                <div class="step-name">Manual Approval Gate</div>
+                <div class="step-desc">Requires admin / release-manager approval (15 min timeout)</div>
+                <span class="step-tag">input{}</span>
+              </div>
+            </div>
+            <div class="step-item">
+              <div class="step-icon">☁️</div>
+              <div class="step-info">
+                <div class="step-name">Netlify Deploy (Prod)</div>
+                <div class="step-desc">netlify deploy --dir dist/ --prod → Live production URL</div>
+                <span class="step-tag">--prod flag</span>
+              </div>
+            </div>
+            <div class="step-item">
+              <div class="step-icon">🏷️</div>
+              <div class="step-info">
+                <div class="step-name">Git Tag Release</div>
+                <div class="step-desc">Auto-tag v{build}-{commit} and push to remote repository</div>
+                <span class="step-tag">git tag push</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+      </div>
+
+    </div><!-- end pipeline-flow -->
+  </div>
+
+  <!-- ── Legend ────────────────────────────────── -->
+  <div class="legend" role="note" aria-label="Pipeline legend">
+    <div class="legend-item"><div class="legend-dot" style="background:var(--security)"></div> Security</div>
+    <div class="legend-item"><div class="legend-dot" style="background:var(--lint)"></div> Quality</div>
+    <div class="legend-item"><div class="legend-dot" style="background:var(--build)"></div> Build</div>
+    <div class="legend-item"><div class="legend-dot" style="background:var(--test)"></div> Test</div>
+    <div class="legend-item"><div class="legend-dot" style="background:var(--staging)"></div> Staging</div>
+    <div class="legend-item"><div class="legend-dot" style="background:var(--prod)"></div> Production</div>
+    <div class="legend-item" style="margin-left:auto;">
+      <div class="legend-dot dot-green" style="animation:pulse 2s infinite"></div> Live pipeline connected to
+      <code style="color:var(--accent);font-size:.75rem;font-family:'JetBrains Mono',monospace">.github/workflows/jenkinsfile</code>
+    </div>
+  </div>
+
+  <!-- ── Code Panel ────────────────────────────── -->
+  <div class="section">
+    <div class="section-title">Jenkinsfile Preview</div>
+    <div class="code-panel">
+      <div class="code-header">
+        <div class="code-dots">
+          <div class="code-dot cd-r"></div>
+          <div class="code-dot cd-y"></div>
+          <div class="code-dot cd-g"></div>
+        </div>
+        <span class="code-filename">.github/workflows/jenkinsfile</span>
+      </div>
+      <div class="code-body">
+<span class="cc">// ============================================================</span><br>
+<span class="cc">//  VaultCloud — Jenkins Declarative Pipeline</span><br>
+<span class="cc">//  Project : Cloud-Based Password Manager</span><br>
+<span class="cc">// ============================================================</span><br>
+<br>
+<span class="ck">pipeline</span> {<br>
+&nbsp;&nbsp;<span class="ck">agent</span> <span class="ck">any</span><br>
+<br>
+&nbsp;&nbsp;<span class="ck">environment</span> {<br>
+&nbsp;&nbsp;&nbsp;&nbsp;<span class="cf">APP_NAME</span>     = <span class="cs">'VaultCloud'</span><br>
+&nbsp;&nbsp;&nbsp;&nbsp;<span class="cf">NODE_VERSION</span> = <span class="cs">'20'</span><br>
+&nbsp;&nbsp;&nbsp;&nbsp;<span class="cf">GITHUB_TOKEN</span> = <span class="cm">credentials</span>(<span class="cs">'github-token'</span>)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;<span class="cf">NETLIFY_TOKEN</span>= <span class="cm">credentials</span>(<span class="cs">'netlify-auth-token'</span>)<br>
+&nbsp;&nbsp;}<br>
+<br>
+&nbsp;&nbsp;<span class="ck">stages</span> {<br>
+&nbsp;&nbsp;&nbsp;&nbsp;<span class="ck">stage</span>(<span class="cs">'📥 Checkout'</span>)    { <span class="cc">/* clone + metadata */</span> }<br>
+&nbsp;&nbsp;&nbsp;&nbsp;<span class="ck">stage</span>(<span class="cs">'🔐 Security Scan'</span>) { <span class="ck">parallel</span> { <span class="cc">/* ×4 */</span> } }<br>
+&nbsp;&nbsp;&nbsp;&nbsp;<span class="ck">stage</span>(<span class="cs">'🧹 Lint'</span>)         { <span class="ck">parallel</span> { <span class="cc">/* ×4 */</span> } }<br>
+&nbsp;&nbsp;&nbsp;&nbsp;<span class="ck">stage</span>(<span class="cs">'🏗️ Build'</span>)        { <span class="cc">/* minify · fingerprint · archive */</span> }<br>
+&nbsp;&nbsp;&nbsp;&nbsp;<span class="ck">stage</span>(<span class="cs">'🧪 Smoke Tests'</span>)  { <span class="cc">/* 6 HTTP tests */</span> }<br>
+&nbsp;&nbsp;&nbsp;&nbsp;<span class="ck">stage</span>(<span class="cs">'🚀 Deploy'</span>) {<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<span class="ck">parallel</span> {<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<span class="ck">stage</span>(<span class="cs">'→ Staging'</span>)    { <span class="ck">when</span> { <span class="cm">branch</span> <span class="cs">'develop'</span> } }<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<span class="ck">stage</span>(<span class="cs">'→ Production'</span>) { <span class="ck">when</span> { <span class="cm">branch</span> <span class="cs">'main'</span>    } }<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;}<br>
+&nbsp;&nbsp;&nbsp;&nbsp;}<br>
+&nbsp;&nbsp;}<br>
+<br>
+&nbsp;&nbsp;<span class="ck">post</span> {<br>
+&nbsp;&nbsp;&nbsp;&nbsp;<span class="ck">success</span>  { <span class="cc">/* archive manifest · optional Slack */</span> }<br>
+&nbsp;&nbsp;&nbsp;&nbsp;<span class="ck">failure</span>  { <span class="cm">emailext</span>( subject: <span class="cs">"❌ Build FAILED"</span>, ... ) }<br>
+&nbsp;&nbsp;&nbsp;&nbsp;<span class="ck">cleanup</span>  { <span class="cm">cleanWs</span>() }<br>
+&nbsp;&nbsp;}<br>
+}
+      </div>
+    </div>
+  </div>
+
+</div><!-- end container -->
+
+<footer>
+  <div class="container">
+    VaultCloud CI/CD Pipeline Dashboard &nbsp;·&nbsp; Linked to <code style="color:var(--accent);font-family:'JetBrains Mono',monospace">.github/workflows/jenkinsfile</code>
+    &nbsp;·&nbsp; Mirrors <code style="color:var(--accent);font-family:'JetBrains Mono',monospace">ci-cd.yml</code> (GitHub Actions)
+  </div>
+</footer>
+
+<script>
+  // ── Stage toggle ────────────────────────────────────────
+  function toggleStage(card) {
+    card.classList.toggle('active');
+  }
+
+  // ── Simulate pipeline run ────────────────────────────────
+  const stages = ['si-1','si-2','si-3','si-4','si-5','si-6a','si-6b'];
+  const labels  = ['⏳','⏳','⏳','⏳','⏳','⏳','⏳'];
+  const success  = '✅';
+  let running = false;
+
+  function simulateRun() {
+    if (running) return;
+    running = true;
+
+    // Reset all
+    stages.forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = '⚪';
+    });
+
+    let i = 0;
+    function runNext() {
+      if (i >= stages.length) { running = false; return; }
+      const id = stages[i];
+      const el = document.getElementById(id);
+      if (el) {
+        el.textContent = '⏳';
+        // Add running class to parent card
+        const card = el.closest('.stage-card');
+        if (card) card.classList.add('active');
+      }
+
+      // 6a and 6b run together
+      if (id === 'si-6a') {
+        const el6b = document.getElementById('si-6b');
+        if (el6b) el6b.textContent = '⏳';
+        setTimeout(() => {
+          if (el) el.textContent = success;
+          if (el6b) el6b.textContent = success;
+          i += 2; runNext();
+        }, 1200);
+        return;
+      }
+
+      const delay = id === 'si-4' ? 2000 : 1000;
+      setTimeout(() => {
+        if (el) el.textContent = success;
+        i++; runNext();
+      }, delay);
+    }
+    runNext();
+  }
+
+  // Auto-run simulation after 1 second on page load
+  setTimeout(simulateRun, 800);
+</script>
+</body>
+</html>

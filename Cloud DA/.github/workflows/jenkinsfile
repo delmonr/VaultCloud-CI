@@ -1,0 +1,660 @@
+// ============================================================
+//  VaultCloud — Jenkins Declarative Pipeline  (CORRECTED)
+//  Project : Cloud-Based Password Manager
+//  File    : Jenkinsfile  (place in repo root)
+//  Author  : VaultCloud DevOps
+// ============================================================
+
+pipeline {
+
+    // ── Run on any available agent ──────────────────────────
+    agent any
+
+    // ── Node.js toolchain (requires NodeJS plugin) ──────────
+    tools {
+        nodejs 'NodeJS-20'   // Name must match what you configured in
+                             // Jenkins → Manage Jenkins → Tools → NodeJS
+    }
+
+    // ── Pipeline-wide environment variables ─────────────────
+    environment {
+        APP_NAME        = 'VaultCloud'
+        NODE_VERSION    = '20'
+        DIST_DIR        = 'dist'
+        BUILD_MANIFEST  = 'dist/build-manifest.json'
+
+        // Credentials stored in Jenkins Credentials Store
+        // Add these via: Manage Jenkins → Credentials → Global
+        GITHUB_TOKEN    = credentials('github-token')
+        NETLIFY_TOKEN   = credentials('netlify-auth-token')
+        NETLIFY_SITE_ID = credentials('netlify-site-id')
+    }
+
+    // ── Trigger configuration ────────────────────────────────
+    triggers {
+        // Poll SCM every 5 minutes — replace with webhook for production
+        // Webhook: Jenkins URL → /github-webhook/
+        pollSCM('H/5 * * * *')
+    }
+
+    // ── Pipeline options ─────────────────────────────────────
+    options {
+        buildDiscarder(logRotator(numToKeepStr: '20', artifactNumToKeepStr: '10'))
+        timeout(time: 30, unit: 'MINUTES')
+        skipStagesAfterUnstable()
+        ansiColor('xterm')
+        timestamps()
+    }
+
+    // ── Build parameters (manual trigger) ───────────────────
+    parameters {
+        choice(
+            name: 'DEPLOY_ENV',
+            choices: ['auto', 'staging', 'production'],
+            description: 'Target deployment environment (auto = branch-based)'
+        )
+        booleanParam(
+            name: 'SKIP_TESTS',
+            defaultValue: false,
+            description: 'Skip smoke tests (emergency deploys only)'
+        )
+        booleanParam(
+            name: 'FORCE_DEPLOY',
+            defaultValue: false,
+            description: 'Force deploy even if security scan has warnings'
+        )
+    }
+
+    // ════════════════════════════════════════════════════════
+    //  STAGES
+    // ════════════════════════════════════════════════════════
+    stages {
+
+        // ────────────────────────────────────────────────────
+        // STAGE 1 — SOURCE CHECKOUT
+        // ────────────────────────────────────────────────────
+        stage('Checkout') {
+            steps {
+                echo "========================================"
+                echo "   VaultCloud CI/CD Pipeline Starting  "
+                echo "========================================"
+
+                // Clean checkout — wipes workspace before pulling
+                checkout scm
+
+                script {
+                    // Expose git metadata as env vars for downstream stages
+                    env.GIT_COMMIT_SHORT = sh(
+                        script: "git rev-parse --short HEAD",
+                        returnStdout: true
+                    ).trim()
+                    env.GIT_COMMIT_MSG = sh(
+                        script: "git log -1 --pretty=%s",
+                        returnStdout: true
+                    ).trim()
+                    env.BUILD_TIMESTAMP = sh(
+                        script: "date -u '+%Y-%m-%dT%H:%M:%SZ'",
+                        returnStdout: true
+                    ).trim()
+                    // Normalise branch name (strips origin/ prefix if present)
+                    env.BRANCH_NAME_CLEAN = env.GIT_BRANCH?.replaceAll('origin/', '') ?: 'unknown'
+                }
+
+                echo "Branch   : ${env.BRANCH_NAME_CLEAN}"
+                echo "Commit   : ${env.GIT_COMMIT_SHORT}  |  ${env.GIT_COMMIT_MSG}"
+                echo "Build #  : ${env.BUILD_NUMBER}"
+            }
+        }
+
+        // ────────────────────────────────────────────────────
+        // STAGE 2 — INSTALL TOOLS (once, shared)
+        // ────────────────────────────────────────────────────
+        // FIX: Original installed tools inside every parallel sub-stage,
+        //      which causes npm race conditions. Install once here instead.
+        // ────────────────────────────────────────────────────
+        stage('Install Tools') {
+            steps {
+                sh '''#!/bin/bash
+                    set -e
+                    echo "Installing CI toolchain..."
+                    npm install -g \
+                        retire \
+                        htmlhint \
+                        eslint \
+                        stylelint \
+                        uglify-js \
+                        clean-css-cli \
+                        html-minifier-terser \
+                        serve \
+                        netlify-cli \
+                        2>/dev/null
+
+                    echo ""
+                    echo "Tool versions:"
+                    echo "  node    : $(node -v)"
+                    echo "  npm     : $(npm -v)"
+                    echo "  eslint  : $(eslint --version 2>/dev/null || echo N/A)"
+                    echo "  retire  : $(retire --version 2>/dev/null || echo N/A)"
+                    echo "Done."
+                '''
+            }
+        }
+
+        // ────────────────────────────────────────────────────
+        // STAGE 3 — SECURITY SCAN  (parallel)
+        // ────────────────────────────────────────────────────
+        stage('Security Scan') {
+            parallel {
+
+                stage('Vulnerable Libraries') {
+                    steps {
+                        sh '''#!/bin/bash
+                            echo "Scanning for vulnerable JavaScript libraries (retire.js)..."
+                            retire --path . --outputformat text --exitwith 13 \
+                                || echo "WARNING: Retire.js found vulnerable libraries — see above"
+                        '''
+                    }
+                }
+
+                stage('Secret Detection') {
+                    steps {
+                        // FIX: Original used bash array syntax inside plain sh.
+                        //      Changed to #!/bin/bash + explicit pattern variables.
+                        sh '''#!/bin/bash
+                            echo "Checking for hardcoded secrets / API keys..."
+                            found=0
+
+                            check_pattern() {
+                                local pattern="$1"
+                                local label="$2"
+                                local matches
+                                matches=$(grep -rniE "$pattern" \
+                                    --include="*.js" --include="*.html" --include="*.css" \
+                                    . 2>/dev/null \
+                                    | grep -v ".git" | grep -v "node_modules" || true)
+                                if [ -n "$matches" ]; then
+                                    echo "WARNING: Potential $label found:"
+                                    echo "$matches"
+                                    found=1
+                                fi
+                            }
+
+                            check_pattern 'password[[:space:]]*=[[:space:]]*["'"'"'][^"'"'"']{4,}' "hardcoded password"
+                            check_pattern 'api_key[[:space:]]*=[[:space:]]*["'"'"'][^"'"'"']+' "API key"
+                            check_pattern 'secret[[:space:]]*=[[:space:]]*["'"'"'][^"'"'"']+' "secret"
+                            check_pattern 'private_key[[:space:]]*=[[:space:]]*["'"'"'][^"'"'"']+' "private key"
+                            check_pattern 'AKIA[0-9A-Z]{16}' "AWS access key"
+
+                            if [ "$found" -eq 0 ]; then
+                                echo "OK: No hardcoded secrets detected"
+                            fi
+                        '''
+                    }
+                }
+
+                stage('XSS Vector Check') {
+                    steps {
+                        // FIX: Original grep used \| (ERE alternation) without -E flag.
+                        //      Switched to grep -E for correct extended regex.
+                        sh '''#!/bin/bash
+                            echo "Checking for potential XSS vectors..."
+                            # Check all JS files in root (flat project structure)
+                            if grep -rEn "innerHTML[[:space:]]*=[[:space:]].*userInput|eval\\(" \
+                                    --include="*.js" . 2>/dev/null; then
+                                echo "ERROR: Potential XSS vectors found! Review above."
+                                exit 1
+                            else
+                                echo "OK: No obvious XSS vectors found"
+                            fi
+                        '''
+                    }
+                }
+
+                stage('CSP Header Check') {
+                    steps {
+                        sh '''#!/bin/bash
+                            echo "Checking for Content-Security-Policy..."
+                            if grep -q "Content-Security-Policy" index.html; then
+                                echo "OK: CSP found in index.html"
+                            else
+                                echo "WARNING: No CSP meta tag in index.html — add one for hardened security"
+                            fi
+                        '''
+                    }
+                }
+
+            } // end parallel Security Scan
+        }
+
+        // ────────────────────────────────────────────────────
+        // STAGE 4 — CODE QUALITY & LINTING  (parallel)
+        // ────────────────────────────────────────────────────
+        stage('Lint and Validate') {
+            parallel {
+
+                stage('JavaScript Lint') {
+                    steps {
+                        // FIX: Original pointed ESLint at js/ subdirectory which
+                        //      doesn't exist — JS files live in the repo root.
+                        //      Using --no-eslintrc still works in ESLint <=8;
+                        //      for ESLint 9 switch to --no-config-lookup.
+                        sh '''#!/bin/bash
+                            echo "Linting JavaScript files..."
+                            eslint *.js \
+                                --no-eslintrc \
+                                --env browser \
+                                --env es2021 \
+                                --parser-options=ecmaVersion:2021 \
+                                --rule "no-eval: error" \
+                                --rule "no-implied-eval: error" \
+                                --rule "no-new-func: error" \
+                                --rule "no-unused-vars: warn" \
+                                || echo "WARNING: ESLint found issues — review above"
+                        '''
+                    }
+                }
+
+                stage('CSS Lint') {
+                    steps {
+                        // FIX: css/ directory doesn't exist — CSS files are in root.
+                        sh '''#!/bin/bash
+                            echo "Linting CSS files..."
+                            stylelint "*.css" \
+                                --config \'{"rules":{"color-no-invalid-hex":true,"no-duplicate-selectors":true}}\' \
+                                || echo "WARNING: Stylelint found issues — review above"
+                        '''
+                    }
+                }
+
+                stage('HTML Lint') {
+                    steps {
+                        sh '''#!/bin/bash
+                            echo "Linting HTML files..."
+                            # Lint both HTML files in the project
+                            for f in *.html; do
+                                [ -f "$f" ] || continue
+                                echo "  Checking: $f"
+                                htmlhint "$f" --config .htmlhintrc \
+                                    || echo "  WARNING: HTMLHint issues in $f"
+                            done
+                            echo "Done."
+                        '''
+                    }
+                }
+
+                stage('File Size Check') {
+                    steps {
+                        // FIX: stat -c%s works on Linux/GNU — safe for Jenkins Ubuntu agent.
+                        //      Added both root-level JS and CSS (flat project layout).
+                        sh '''#!/bin/bash
+                            echo "Checking file sizes..."
+                            for f in *.js *.css *.html; do
+                                [ -f "$f" ] || continue
+                                size=$(stat -c%s "$f")
+                                echo "  $f : ${size} bytes"
+                                if [ "$size" -gt 500000 ]; then
+                                    echo "  WARNING: $f exceeds 500 KB — consider splitting"
+                                fi
+                            done
+                            echo "Done."
+                        '''
+                    }
+                }
+
+            } // end parallel Lint
+        }
+
+        // ────────────────────────────────────────────────────
+        // STAGE 5 — BUILD & OPTIMIZE
+        // ────────────────────────────────────────────────────
+        stage('Build and Optimize') {
+            steps {
+                sh '''#!/bin/bash
+                    set -e
+
+                    echo "Creating dist directory structure..."
+                    mkdir -p dist/js dist/css
+
+                    # ── Minify JavaScript ──────────────────────────────
+                    # FIX: Iterate over root-level *.js (flat project layout)
+                    echo "Minifying JavaScript files..."
+                    for f in *.js; do
+                        [ -f "$f" ] || continue
+                        filename=$(basename "$f")
+                        uglifyjs "$f" \
+                            --compress \
+                            --mangle \
+                            --output "dist/js/${filename}" \
+                            --source-map "filename='dist/js/${filename}.map',url='${filename}.map'"
+                        original=$(stat -c%s "$f")
+                        minified=$(stat -c%s "dist/js/${filename}")
+                        savings=$(( (original - minified) * 100 / original ))
+                        echo "  OK  ${filename}: ${original}B -> ${minified}B (${savings}% smaller)"
+                    done
+
+                    # ── Minify CSS ─────────────────────────────────────
+                    # FIX: Iterate over root-level *.css
+                    echo "Minifying CSS files..."
+                    for f in *.css; do
+                        [ -f "$f" ] || continue
+                        filename=$(basename "$f")
+                        cleancss "$f" -o "dist/css/${filename}"
+                        original=$(stat -c%s "$f")
+                        minified=$(stat -c%s "dist/css/${filename}")
+                        savings=$(( (original - minified) * 100 / original ))
+                        echo "  OK  ${filename}: ${original}B -> ${minified}B (${savings}% smaller)"
+                    done
+
+                    # ── Minify HTML ────────────────────────────────────
+                    # FIX: Process all HTML files (index.html + pipeline.html)
+                    echo "Minifying HTML files..."
+                    for f in *.html; do
+                        [ -f "$f" ] || continue
+                        html-minifier-terser "$f" \
+                            --collapse-whitespace \
+                            --remove-comments \
+                            --remove-optional-tags \
+                            --remove-redundant-attributes \
+                            --remove-script-type-attributes \
+                            --remove-tag-whitespace \
+                            --use-short-doctype \
+                            --minify-css true \
+                            --minify-js  true \
+                            -o "dist/$f"
+                        echo "  OK  $f minified"
+                    done
+
+                    # ── Cache-busting fingerprints ─────────────────────
+                    # FIX: Used cd dist which changes context; use explicit paths.
+                    echo "Adding cache-busting content hashes..."
+                    for f in dist/js/*.js dist/css/*.css; do
+                        [ -f "$f" ] || continue
+                        hash=$(md5sum "$f" | cut -c1-8)
+                        dir=$(dirname "$f")
+                        base=$(basename "$f")
+                        ext="${base##*.}"
+                        stem="${base%.*}"
+                        newname="${dir}/${stem}.${hash}.${ext}"
+                        mv "$f" "$newname"
+                        # Update references in all HTML files
+                        for html in dist/*.html; do
+                            [ -f "$html" ] && sed -i "s|${base}|${stem}.${hash}.${ext}|g" "$html"
+                        done
+                        echo "  OK  ${base} -> ${stem}.${hash}.${ext}"
+                    done
+
+                    # ── Build manifest ─────────────────────────────────
+                    echo "Generating build manifest..."
+                    cat > dist/build-manifest.json << MANIFEST
+{
+  "app": "VaultCloud",
+  "version": "1.0.${BUILD_NUMBER:-0}",
+  "commitShort": "${GIT_COMMIT_SHORT:-unknown}",
+  "commit": "${GIT_COMMIT:-unknown}",
+  "commitMessage": "${GIT_COMMIT_MSG:-N/A}",
+  "branch": "${BRANCH_NAME_CLEAN:-unknown}",
+  "buildTime": "${BUILD_TIMESTAMP:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}",
+  "buildNumber": "${BUILD_NUMBER:-0}"
+}
+MANIFEST
+                    echo "  OK  build-manifest.json created"
+
+                    # ── Bundle size report ─────────────────────────────
+                    echo ""
+                    echo "Total dist bundle size:"
+                    du -sh dist/
+                    find dist/ -type f | sort | while IFS= read -r f; do
+                        size=$(stat -c%s "$f")
+                        echo "  ${size} bytes  $f"
+                    done
+                '''
+
+                // Archive the dist output as a Jenkins artifact
+                archiveArtifacts artifacts: 'dist/**/*', fingerprint: true, allowEmptyArchive: false
+            }
+        } // end Build
+
+        // ────────────────────────────────────────────────────
+        // STAGE 6 — SMOKE TESTS
+        // ────────────────────────────────────────────────────
+        stage('Smoke Tests') {
+            when {
+                expression { return !params.SKIP_TESTS }
+            }
+            steps {
+                sh '''#!/bin/bash
+                    echo "Starting local test server..."
+                    serve dist/ -p 3000 &
+                    SERVER_PID=$!
+                    # FIX: Wait up to 10s for server readiness instead of blind sleep
+                    for i in $(seq 1 10); do
+                        curl -s http://localhost:3000 > /dev/null 2>&1 && break
+                        sleep 1
+                    done
+                    echo "Server started (PID: $SERVER_PID)"
+
+                    PASS=0
+                    FAIL=0
+
+                    run_test() {
+                        local num="$1"
+                        local desc="$2"
+                        local result="$3"   # "pass" or "fail"
+                        if [ "$result" = "pass" ]; then
+                            echo "  PASS  TEST $num — $desc"
+                            PASS=$((PASS + 1))
+                        else
+                            echo "  FAIL  TEST $num — $desc"
+                            FAIL=$((FAIL + 1))
+                        fi
+                    }
+
+                    echo ""
+                    echo "Running smoke tests..."
+
+                    # Test 1 — HTTP 200
+                    status=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:3000)
+                    [ "$status" = "200" ] && run_test 1 "App returns HTTP 200" "pass" \
+                                          || run_test 1 "App returned HTTP $status (expected 200)" "fail"
+
+                    # Test 2 — App name in HTML
+                    curl -s http://localhost:3000 | grep -q "VaultCloud" \
+                        && run_test 2 "App title 'VaultCloud' found in HTML" "pass" \
+                        || run_test 2 "App title not found" "fail"
+
+                    # Test 3 — JS files served correctly
+                    jsfile=$(ls dist/js/*.js 2>/dev/null | head -1 | sed 's|dist/||')
+                    if [ -n "$jsfile" ]; then
+                        status=$(curl -s -o /dev/null -w "%{http_code}" "http://localhost:3000/${jsfile}")
+                        [ "$status" = "200" ] && run_test 3 "JS bundle accessible (HTTP 200)" "pass" \
+                                              || run_test 3 "JS bundle returned HTTP $status" "fail"
+                    else
+                        echo "  SKIP  TEST 3 — No JS files in dist/js"
+                    fi
+
+                    # Test 4 — CSS files served correctly
+                    cssfile=$(ls dist/css/*.css 2>/dev/null | head -1 | sed 's|dist/||')
+                    if [ -n "$cssfile" ]; then
+                        status=$(curl -s -o /dev/null -w "%{http_code}" "http://localhost:3000/${cssfile}")
+                        [ "$status" = "200" ] && run_test 4 "CSS bundle accessible (HTTP 200)" "pass" \
+                                              || run_test 4 "CSS bundle returned HTTP $status" "fail"
+                    else
+                        echo "  SKIP  TEST 4 — No CSS files in dist/css"
+                    fi
+
+                    # Test 5 — AES-256 security marker
+                    curl -s http://localhost:3000 | grep -q "AES-256" \
+                        && run_test 5 "AES-256 security marker present" "pass" \
+                        || run_test 5 "AES-256 marker not found" "fail"
+
+                    # Test 6 — Build manifest exists and is valid JSON
+                    if [ -f "dist/build-manifest.json" ]; then
+                        python3 -c "import json,sys; json.load(open('dist/build-manifest.json'))" 2>/dev/null \
+                            && run_test 6 "Build manifest exists and is valid JSON" "pass" \
+                            || run_test 6 "Build manifest is invalid JSON" "fail"
+                    else
+                        run_test 6 "Build manifest missing" "fail"
+                    fi
+
+                    echo ""
+                    echo "Results: ${PASS} passed, ${FAIL} failed"
+                    kill "$SERVER_PID" 2>/dev/null || true
+
+                    if [ "$FAIL" -gt 0 ]; then
+                        echo "ERROR: $FAIL smoke test(s) failed — stopping pipeline"
+                        exit 1
+                    fi
+                    echo "All smoke tests passed!"
+                '''
+            }
+        } // end Smoke Tests
+
+        // ────────────────────────────────────────────────────
+        // STAGE 7 — DEPLOY  (parallel branch conditions)
+        // ────────────────────────────────────────────────────
+        stage('Deploy') {
+            parallel {
+
+                // ── 7a: Staging (develop branch) ────────────────────
+                stage('Deploy to Staging') {
+                    when {
+                        // FIX: Use BRANCH_NAME_CLEAN env var to avoid
+                        //      origin/ prefix mismatch with branch condition.
+                        anyOf {
+                            expression { return env.BRANCH_NAME_CLEAN == 'develop' }
+                            expression { return params.DEPLOY_ENV == 'staging' }
+                        }
+                    }
+                    steps {
+                        echo "Deploying to STAGING environment..."
+
+                        sh '''#!/bin/bash
+                            echo "Injecting staging environment banner..."
+                            BUILD_NUM="${BUILD_NUMBER:-0}"
+                            COMMIT_SHORT="${GIT_COMMIT_SHORT:-unknown}"
+                            BANNER="<div style=\\"position:fixed;bottom:0;left:0;right:0;background:#f59e0b;color:#000;text-align:center;padding:6px;font-size:12px;font-weight:600;z-index:99999\\">STAGING — Build #${BUILD_NUM} — ${COMMIT_SHORT}</div>"
+                            sed -i "s|</body>|${BANNER}</body>|" dist/index.html
+                            echo "  OK  Staging banner injected"
+                        '''
+
+                        sh '''#!/bin/bash
+                            echo "Deploying to Netlify (Staging preview)..."
+                            netlify deploy \
+                                --auth   "$NETLIFY_TOKEN" \
+                                --site   "$NETLIFY_SITE_ID" \
+                                --dir    dist/ \
+                                --message "Jenkins Staging Build #${BUILD_NUMBER} [${GIT_COMMIT_SHORT}]"
+                            echo "  OK  Staging deploy complete"
+                        '''
+
+                        echo "STAGING DEPLOYMENT DONE — Build #${BUILD_NUMBER} | ${BRANCH_NAME_CLEAN}"
+                    }
+                }
+
+                // ── 7b: Production (main branch) ────────────────────
+                stage('Deploy to Production') {
+                    when {
+                        anyOf {
+                            expression { return env.BRANCH_NAME_CLEAN == 'main' }
+                            expression { return params.DEPLOY_ENV == 'production' }
+                        }
+                    }
+                    steps {
+                        echo "Deploying to PRODUCTION environment..."
+
+                        // Manual approval gate — 15-minute window
+                        timeout(time: 15, unit: 'MINUTES') {
+                            input message: "Deploy VaultCloud Build #${env.BUILD_NUMBER} to PRODUCTION?",
+                                  ok: 'Deploy to Production',
+                                  submitter: 'admin,release-manager'
+                        }
+
+                        sh '''#!/bin/bash
+                            echo "Deploying to Netlify (Production)..."
+                            netlify deploy \
+                                --auth   "$NETLIFY_TOKEN" \
+                                --site   "$NETLIFY_SITE_ID" \
+                                --dir    dist/ \
+                                --prod   \
+                                --message "Jenkins Production Build #${BUILD_NUMBER} [${GIT_COMMIT_SHORT}]"
+                            echo "  OK  Production deploy complete"
+                        '''
+
+                        sh '''#!/bin/bash
+                            echo "Tagging production release..."
+                            git config user.email "jenkins@vaultcloud.io"
+                            git config user.name  "Jenkins CI"
+                            TAG="v${BUILD_NUMBER}-${GIT_COMMIT_SHORT}"
+                            git tag -a "$TAG" -m "Production release $TAG — Jenkins Build #${BUILD_NUMBER}"
+                            git push origin "$TAG" || echo "WARNING: Could not push tag (check write permissions)"
+                            echo "  OK  Tagged: $TAG"
+                        '''
+
+                        echo "PRODUCTION DEPLOYMENT DONE — Build #${BUILD_NUMBER} | ${BRANCH_NAME_CLEAN}"
+                    }
+                }
+
+            } // end parallel Deploy
+        } // end Deploy
+
+    } // end stages
+
+    // ════════════════════════════════════════════════════════
+    //  POST-BUILD ACTIONS
+    // ════════════════════════════════════════════════════════
+    post {
+
+        always {
+            echo "Pipeline finished — cleaning up..."
+            sh 'pkill -f "serve dist" 2>/dev/null || true'
+            // Publish build manifest as a permanent artifact
+            archiveArtifacts artifacts: 'dist/build-manifest.json', allowEmptyArchive: true
+        }
+
+        success {
+            echo "======================================"
+            echo "  PIPELINE SUCCEEDED"
+            echo "  App    : VaultCloud"
+            echo "  Build  : #${BUILD_NUMBER}"
+            echo "======================================"
+
+            // Uncomment to enable Slack notifications:
+            // slackSend channel: '#deployments',
+            //            color: 'good',
+            //            message: "VaultCloud Build #${env.BUILD_NUMBER} deployed successfully on ${env.BRANCH_NAME_CLEAN}!"
+        }
+
+        failure {
+            echo "======================================"
+            echo "  PIPELINE FAILED"
+            echo "  App    : VaultCloud"
+            echo "  Build  : #${BUILD_NUMBER}"
+            echo "======================================"
+
+            emailext(
+                subject: "VaultCloud Jenkins Build #${env.BUILD_NUMBER} FAILED",
+                body: """
+                    <h2>Build Failure Notification</h2>
+                    <p><strong>Project:</strong> VaultCloud</p>
+                    <p><strong>Branch:</strong> ${env.BRANCH_NAME_CLEAN}</p>
+                    <p><strong>Build #:</strong> ${env.BUILD_NUMBER}</p>
+                    <p><strong>Commit:</strong> ${env.GIT_COMMIT_SHORT} — ${env.GIT_COMMIT_MSG}</p>
+                    <p><a href="${env.BUILD_URL}">View full logs in Jenkins</a></p>
+                """,
+                to: '$DEFAULT_RECIPIENTS',
+                mimeType: 'text/html'
+            )
+        }
+
+        unstable {
+            echo "Pipeline completed with warnings — review stage output above"
+        }
+
+        cleanup {
+            // Requires: Jenkins → Manage Plugins → Workspace Cleanup Plugin
+            cleanWs()
+        }
+
+    } // end post
+
+} // end pipeline

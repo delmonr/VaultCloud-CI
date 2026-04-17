@@ -1,0 +1,62 @@
+name: Pull Request Checks
+
+on:
+  pull_request:
+    branches: [main, develop]
+
+jobs:
+  pr-validation:
+    name: 🔎 PR Validation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check PR title format
+        run: |
+          PR_TITLE="${{ github.event.pull_request.title }}"
+          if echo "$PR_TITLE" | grep -qE "^(feat|fix|chore|docs|style|refactor|security|perf|test)(\(.+\))?: .{3,}"; then
+            echo "✅ PR title follows Conventional Commits format"
+          else
+            echo "⚠️  Suggested format: feat|fix|chore|docs|style|refactor|security|perf|test: description"
+            echo "   Current title: $PR_TITLE"
+          fi
+
+      - name: Check for large files
+        run: |
+          echo "📦 Checking for files larger than 1MB..."
+          large_files=$(find . -not -path './.git/*' -size +1M -type f)
+          if [ -n "$large_files" ]; then
+            echo "⚠️  Large files detected:"
+            echo "$large_files"
+          else
+            echo "✅ No large files found"
+          fi
+
+      - name: Security check - no hardcoded credentials
+        run: |
+          echo "🔐 Checking for hardcoded credentials..."
+          patterns=(
+            "password\s*=\s*['\"][^'\"]{4,}"
+            "api_key\s*=\s*['\"][^'\"]+"
+            "secret\s*=\s*['\"][^'\"]+"
+            "private_key\s*=\s*['\"][^'\"]+"
+          )
+          found=0
+          for pattern in "${patterns[@]}"; do
+            matches=$(grep -rniE "$pattern" --include="*.js" --include="*.html" --include="*.css" . 2>/dev/null | grep -v ".git" | grep -v "node_modules" || true)
+            if [ -n "$matches" ]; then
+              echo "⚠️  Potential hardcoded credential found:"
+              echo "$matches"
+              found=1
+            fi
+          done
+          if [ "$found" -eq 0 ]; then
+            echo "✅ No hardcoded credentials detected"
+          fi
+
+      - name: Diff summary
+        run: |
+          echo "📊 Changes summary:"
+          git diff --stat origin/${{ github.base_ref }}...HEAD

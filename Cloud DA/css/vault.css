@@ -1,0 +1,186 @@
+/* ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+   VaultCloud – Vault Card Styles
+   ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ */
+
+.vault-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 14px;
+}
+
+.vault-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  padding: 18px 18px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  cursor: pointer;
+  transition: all 0.22s ease;
+  position: relative;
+  overflow: hidden;
+}
+
+.vault-card::before {
+  content: '';
+  position: absolute;
+  top: 0; left: 0; right: 0;
+  height: 2px;
+  background: var(--grad-primary);
+  opacity: 0;
+  transition: opacity 0.22s ease;
+}
+
+.vault-card:hover {
+  border-color: rgba(99,102,241,0.3);
+  background: var(--bg-card-hover);
+  transform: translateY(-3px);
+  box-shadow: 0 12px 36px rgba(0,0,0,0.25), 0 0 0 1px rgba(99,102,241,0.1);
+}
+.vault-card:hover::before { opacity: 1; }
+
+.card-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.card-favicon {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: var(--grad-surface);
+  border: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.2rem;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+.card-favicon img { width: 24px; height: 24px; object-fit: contain; }
+
+.card-info { flex: 1; min-width: 0; }
+.card-site { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card-user { font-size: 12px; color: var(--text-muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.card-category {
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  padding: 3px 8px;
+  border-radius: 99px;
+  flex-shrink: 0;
+}
+.cat-social   { background: rgba(139,92,246,0.15); color: #c4b5fd; border: 1px solid rgba(139,92,246,0.25); }
+.cat-banking  { background: rgba(16,185,129,0.12); color: #6ee7b7; border: 1px solid rgba(16,185,129,0.2); }
+.cat-work     { background: rgba(6,182,212,0.12);  color: #67e8f9; border: 1px solid rgba(6,182,212,0.2); }
+.cat-shopping { background: rgba(245,158,11,0.12); color: #fcd34d; border: 1px solid rgba(245,158,11,0.2); }
+.cat-other    { background: rgba(255,255,255,0.06); color: #94a3b8; border: 1px solid rgba(255,255,255,0.08); }
+
+.card-pw-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: rgba(0,0,0,0.25);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 12px;
+}
+
+.card-pw {
+  flex: 1;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 13px;
+  color: var(--text-muted);
+  letter-spacing: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.card-pw.revealed { letter-spacing: 0; color: var(--cyan-l); }
+
+.card-btn {
+  width: 26px; height: 26px;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 13px;
+  display: flex; align-items: center; justify-content: center;
+  transition: all 0.15s ease;
+  flex-shrink: 0;
+}
+.card-btn:hover { background: rgba(255,255,255,0.08); color: var(--text-primary); }
+
+.card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.card-strength {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.strength-pips {
+  display: flex;
+  gap: 3px;
+}
+.pip {
+  width: 16px; height: 3px;
+  border-radius: 99px;
+  background: rgba(255,255,255,0.07);
+  transition: background 0.2s ease;
+}
+.pip.filled { }
+.strength-very-weak  .pip:nth-child(1) { background: #f43f5e; }
+.strength-weak       .pip:nth-child(-n+2) { background: #f97316; }
+.strength-fair       .pip:nth-child(-n+3) { background: var(--amber); }
+.strength-strong     .pip:nth-child(-n+4) { background: var(--emerald); }
+.strength-very-strong .pip { background: var(--emerald); }
+
+.strength-text { font-size: 11px; color: var(--text-muted); }
+
+.card-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.card-action-btn {
+  width: 28px; height: 28px; border-radius: 6px;
+  background: transparent; color: var(--text-muted); font-size: 14px;
+  display: flex; align-items: center; justify-content: center;
+  transition: all 0.15s ease;
+}
+.card-action-btn:hover { background: rgba(255,255,255,0.06); color: var(--text-primary); }
+.card-action-btn.danger:hover { background: rgba(244,63,94,0.1); color: #fb7185; }
+
+/* Encryption badge */
+.enc-badge {
+  position: absolute;
+  top: 10px; right: 10px;
+  width: 20px; height: 20px;
+  border-radius: 50%;
+  background: rgba(16,185,129,0.12);
+  border: 1px solid rgba(16,185,129,0.2);
+  display: flex; align-items: center; justify-content: center;
+  font-size: 10px;
+  title: 'AES-256 Encrypted';
+}
+
+/* Empty state */
+.vault-empty {
+  text-align: center;
+  padding: 80px 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+.empty-icon { font-size: 4rem; opacity: 0.3; }
+.vault-empty p { color: var(--text-muted); }

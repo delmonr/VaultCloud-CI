@@ -1,0 +1,465 @@
+name: VaultCloud CI/CD Pipeline
+
+on:
+  push:
+    branches:
+      - main
+      - develop
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Deployment environment'
+        required: true
+        default: 'staging'
+        type: choice
+        options:
+          - staging
+          - production
+
+# Cancel in-progress runs on the same branch
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: '20'
+  APP_NAME: 'VaultCloud'
+
+jobs:
+  # ─────────────────────────────────────────────────────────
+  # JOB 1: Security & Code Quality Checks
+  # ─────────────────────────────────────────────────────────
+  security-scan:
+    name: 🔐 Security Scan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+
+      - name: Install Security Tools
+        run: npm install -g retire htmlhint
+
+      - name: Scan for known vulnerable JS libraries
+        run: |
+          echo "🔍 Scanning for vulnerable JavaScript libraries..."
+          retire --path . --outputformat text --exitwith 13 || echo "⚠️  Retire.js warnings found - review above output"
+
+      - name: Check for hardcoded secrets
+        uses: trufflesecurity/trufflehog@main
+        with:
+          path: ./
+          base: ${{ github.event.repository.default_branch }}
+          head: HEAD
+          extra_args: --only-verified
+
+      - name: HTML Linting
+        run: |
+          echo "🔍 Running HTMLHint checks..."
+          htmlhint index.html --config .htmlhintrc || true
+
+      - name: Check Content Security Policy headers
+        run: |
+          echo "🛡 Checking for CSP meta tag in index.html..."
+          if grep -q "Content-Security-Policy" index.html; then
+            echo "✅ CSP meta tag found"
+          else
+            echo "⚠️  Warning: No Content-Security-Policy meta tag found. Consider adding one."
+          fi
+
+      - name: Validate no inline event handlers expose sensitive data
+        run: |
+          echo "🔍 Checking for potential XSS vectors..."
+          if grep -rn "innerHTML\s*=\s*.*userInput\|eval(" js/ 2>/dev/null; then
+            echo "❌ Potential XSS vectors found! Review the above."
+            exit 1
+          else
+            echo "✅ No obvious XSS vectors found in JS files"
+          fi
+
+  # ─────────────────────────────────────────────────────────
+  # JOB 2: Code Quality & Linting
+  # ─────────────────────────────────────────────────────────
+  lint:
+    name: 🧹 Lint & Validate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Install Linting Tools
+        run: npm install -g eslint stylelint htmlhint
+
+      - name: Lint JavaScript Files
+        run: |
+          echo "🔍 Linting JavaScript..."
+          eslint js/ --ext .js \
+            --rule '{"no-eval": "error", "no-implied-eval": "error", "no-new-func": "error"}' \
+            --env browser --env es2021 \
+            --parser-options=ecmaVersion:2021 \
+            --no-eslintrc || echo "⚠️  ESLint warnings - review above"
+
+      - name: Lint CSS Files
+        run: |
+          echo "🎨 Linting CSS..."
+          stylelint "css/**/*.css" \
+            --config '{"rules": {"color-no-invalid-hex": true, "no-duplicate-selectors": true}}' || echo "⚠️  Stylelint warnings - review above"
+
+      - name: Validate HTML Structure
+        run: |
+          echo "📄 Validating HTML..."
+          htmlhint index.html || echo "⚠️  HTMLHint warnings - review above"
+
+      - name: Check file sizes
+        run: |
+          echo "📦 Checking file sizes..."
+          find . -name "*.js" -not -path "./.git/*" -not -path "./node_modules/*" | while read f; do
+            size=$(stat -c%s "$f")
+            echo "  $f: ${size} bytes"
+            if [ "$size" -gt 500000 ]; then
+              echo "  ⚠️  Warning: $f exceeds 500KB"
+            fi
+          done
+          find . -name "*.css" -not -path "./.git/*" | while read f; do
+            size=$(stat -c%s "$f")
+            echo "  $f: ${size} bytes"
+          done
+
+  # ─────────────────────────────────────────────────────────
+  # JOB 3: Build & Optimize
+  # ─────────────────────────────────────────────────────────
+  build:
+    name: 🏗️ Build & Optimize
+    runs-on: ubuntu-latest
+    needs: [security-scan, lint]
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Install Build Tools
+        run: |
+          npm install -g uglify-js clean-css-cli html-minifier-terser
+
+      - name: Create dist directory
+        run: mkdir -p dist/js dist/css
+
+      - name: Minify JavaScript Files
+        run: |
+          echo "⚡ Minifying JavaScript files..."
+          for f in js/*.js; do
+            filename=$(basename "$f")
+            uglifyjs "$f" \
+              --compress \
+              --mangle \
+              --output "dist/js/${filename}" \
+              --source-map "filename='dist/js/${filename}.map',url='${filename}.map'"
+            original=$(stat -c%s "$f")
+            minified=$(stat -c%s "dist/js/${filename}")
+            savings=$(( (original - minified) * 100 / original ))
+            echo "  ✅ ${filename}: ${original}B → ${minified}B (${savings}% smaller)"
+          done
+
+      - name: Minify CSS Files
+        run: |
+          echo "🎨 Minifying CSS files..."
+          for f in css/*.css; do
+            filename=$(basename "$f")
+            cleancss "$f" -o "dist/css/${filename}"
+            original=$(stat -c%s "$f")
+            minified=$(stat -c%s "dist/css/${filename}")
+            savings=$(( (original - minified) * 100 / original ))
+            echo "  ✅ ${filename}: ${original}B → ${minified}B (${savings}% smaller)"
+          done
+
+      - name: Minify HTML & Update Asset References
+        run: |
+          echo "📄 Minifying HTML..."
+          html-minifier-terser index.html \
+            --collapse-whitespace \
+            --remove-comments \
+            --remove-optional-tags \
+            --remove-redundant-attributes \
+            --remove-script-type-attributes \
+            --remove-tag-whitespace \
+            --use-short-doctype \
+            --minify-css true \
+            --minify-js true \
+            -o dist/index.html
+          echo "  ✅ HTML minified"
+
+      - name: Add cache-busting fingerprints
+        run: |
+          echo "🔑 Adding cache-busting hashes..."
+          cd dist
+          for f in js/*.js css/*.css; do
+            hash=$(md5sum "$f" | cut -c1-8)
+            dir=$(dirname "$f")
+            base=$(basename "$f" .${f##*.})
+            ext="${f##*.}"
+            newname="${dir}/${base}.${hash}.${ext}"
+            mv "$f" "$newname"
+            # Update references in index.html
+            sed -i "s|${f}|${newname}|g" index.html
+            echo "  ✅ ${f} → ${newname}"
+          done
+
+      - name: Generate build manifest
+        run: |
+          echo "📋 Generating build manifest..."
+          cat > dist/build-manifest.json << EOF
+          {
+            "app": "${{ env.APP_NAME }}",
+            "version": "${{ github.sha }}",
+            "branch": "${{ github.ref_name }}",
+            "buildTime": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
+            "buildNumber": "${{ github.run_number }}",
+            "commit": "${{ github.sha }}",
+            "commitMessage": "$(git log -1 --pretty=%s)"
+          }
+          EOF
+          echo "  ✅ Build manifest created"
+
+      - name: Calculate total bundle size
+        run: |
+          echo "📊 Total bundle size:"
+          du -sh dist/
+          find dist/ -type f | sort | while read f; do
+            echo "  $(stat -c%s "$f") bytes  $f"
+          done
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: vaultcloud-dist-${{ github.run_number }}
+          path: dist/
+          retention-days: 30
+
+  # ─────────────────────────────────────────────────────────
+  # JOB 4: Smoke Tests
+  # ─────────────────────────────────────────────────────────
+  test:
+    name: 🧪 Smoke Tests
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Download build artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: vaultcloud-dist-${{ github.run_number }}
+          path: dist/
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Install test dependencies
+        run: npm install -g serve
+
+      - name: Start local server
+        run: |
+          serve dist/ -p 3000 &
+          sleep 3
+          echo "🚀 Local server started on port 3000"
+
+      - name: Run HTTP smoke tests
+        run: |
+          echo "🧪 Running smoke tests..."
+
+          # Test 1: App loads (HTTP 200)
+          status=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:3000)
+          if [ "$status" = "200" ]; then
+            echo "  ✅ Test 1 PASSED: App returns HTTP 200"
+          else
+            echo "  ❌ Test 1 FAILED: App returned HTTP $status"
+            exit 1
+          fi
+
+          # Test 2: index.html contains expected title
+          if curl -s http://localhost:3000 | grep -q "VaultCloud"; then
+            echo "  ✅ Test 2 PASSED: App title found"
+          else
+            echo "  ❌ Test 2 FAILED: App title not found"
+            exit 1
+          fi
+
+          # Test 3: JS files served correctly
+          jsfile=$(ls dist/js/*.js 2>/dev/null | head -1 | sed 's|dist/||')
+          status=$(curl -s -o /dev/null -w "%{http_code}" "http://localhost:3000/${jsfile}")
+          if [ "$status" = "200" ]; then
+            echo "  ✅ Test 3 PASSED: JS files accessible"
+          else
+            echo "  ⚠️  Test 3 WARNING: JS files returned HTTP $status"
+          fi
+
+          # Test 4: CSS files served correctly
+          cssfile=$(ls dist/css/*.css 2>/dev/null | head -1 | sed 's|dist/||')
+          status=$(curl -s -o /dev/null -w "%{http_code}" "http://localhost:3000/${cssfile}")
+          if [ "$status" = "200" ]; then
+            echo "  ✅ Test 4 PASSED: CSS files accessible"
+          else
+            echo "  ⚠️  Test 4 WARNING: CSS files returned HTTP $status"
+          fi
+
+          # Test 5: Check for AES-256 reference (security feature present)
+          if curl -s http://localhost:3000 | grep -q "AES-256"; then
+            echo "  ✅ Test 5 PASSED: Security feature markers present"
+          else
+            echo "  ⚠️  Test 5 WARNING: Security feature markers not found in HTML"
+          fi
+
+          echo ""
+          echo "🎉 All smoke tests completed!"
+
+      - name: Check build manifest
+        run: |
+          if [ -f "dist/build-manifest.json" ]; then
+            echo "📋 Build Manifest:"
+            cat dist/build-manifest.json
+          fi
+
+  # ─────────────────────────────────────────────────────────
+  # JOB 5a: Deploy to Staging (develop branch)
+  # ─────────────────────────────────────────────────────────
+  deploy-staging:
+    name: 🚀 Deploy → Staging
+    runs-on: ubuntu-latest
+    needs: test
+    if: github.ref == 'refs/heads/develop' || (github.event_name == 'workflow_dispatch' && github.event.inputs.environment == 'staging')
+    environment:
+      name: staging
+      url: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/staging
+    steps:
+      - name: Download build artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: vaultcloud-dist-${{ github.run_number }}
+          path: dist/
+
+      - name: Inject staging environment banner
+        run: |
+          echo "🏷 Injecting staging environment indicator..."
+          sed -i 's|</body>|<div style="position:fixed;bottom:0;left:0;right:0;background:#f59e0b;color:#000;text-align:center;padding:6px;font-size:12px;font-weight:600;z-index:99999">⚠️ STAGING ENVIRONMENT — Build #${{ github.run_number }} — ${{ github.sha }}</div></body>|' dist/index.html
+
+      - name: Deploy to GitHub Pages (Staging)
+        uses: peaceiris/actions-gh-pages@v3
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./dist
+          destination_dir: staging
+          commit_message: "🚀 Deploy staging build #${{ github.run_number }} [${{ github.sha }}]"
+
+      - name: Post deployment summary
+        run: |
+          echo "## 🚀 Staging Deployment Summary" >> $GITHUB_STEP_SUMMARY
+          echo "| Field | Value |" >> $GITHUB_STEP_SUMMARY
+          echo "|-------|-------|" >> $GITHUB_STEP_SUMMARY
+          echo "| Environment | **Staging** |" >> $GITHUB_STEP_SUMMARY
+          echo "| Build Number | #${{ github.run_number }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Commit | \`${{ github.sha }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Branch | \`${{ github.ref_name }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Deployed At | $(date -u) |" >> $GITHUB_STEP_SUMMARY
+
+  # ─────────────────────────────────────────────────────────
+  # JOB 5b: Deploy to Production (main branch)
+  # ─────────────────────────────────────────────────────────
+  deploy-production:
+    name: 🚀 Deploy → Production
+    runs-on: ubuntu-latest
+    needs: test
+    if: github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.event.inputs.environment == 'production')
+    environment:
+      name: production
+      url: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}
+    steps:
+      - name: Download build artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: vaultcloud-dist-${{ github.run_number }}
+          path: dist/
+
+      - name: Deploy to GitHub Pages (Production)
+        uses: peaceiris/actions-gh-pages@v3
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./dist
+          commit_message: "🚀 Deploy production build #${{ github.run_number }} [${{ github.sha }}]"
+          cname: ${{ secrets.CUSTOM_DOMAIN }}
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        if: startsWith(github.ref, 'refs/tags/')
+        with:
+          name: "VaultCloud ${{ github.ref_name }}"
+          body: |
+            ## 🛡️ VaultCloud ${{ github.ref_name }}
+
+            **Build:** #${{ github.run_number }}
+            **Commit:** ${{ github.sha }}
+            **Deployed:** $(date -u)
+
+            ### Changes
+            See [CHANGELOG.md](./CHANGELOG.md) for details.
+          generate_release_notes: true
+
+      - name: Post deployment summary
+        run: |
+          echo "## 🚀 Production Deployment Summary" >> $GITHUB_STEP_SUMMARY
+          echo "| Field | Value |" >> $GITHUB_STEP_SUMMARY
+          echo "|-------|-------|" >> $GITHUB_STEP_SUMMARY
+          echo "| Environment | **🟢 Production** |" >> $GITHUB_STEP_SUMMARY
+          echo "| Build Number | #${{ github.run_number }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Commit | \`${{ github.sha }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Branch | \`${{ github.ref_name }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Deployed At | $(date -u) |" >> $GITHUB_STEP_SUMMARY
+
+  # ─────────────────────────────────────────────────────────
+  # JOB 6: Notify on Failure
+  # ─────────────────────────────────────────────────────────
+  notify-failure:
+    name: 📣 Notify Failure
+    runs-on: ubuntu-latest
+    needs: [security-scan, lint, build, test, deploy-staging, deploy-production]
+    if: failure()
+    steps:
+      - name: Send failure notification
+        run: |
+          echo "❌ Pipeline FAILED for ${{ env.APP_NAME }}"
+          echo "Branch: ${{ github.ref_name }}"
+          echo "Commit: ${{ github.sha }}"
+          echo "Run: ${{ github.run_number }}"
+          echo ""
+          echo "To add Slack/email notifications, configure a webhook in repository secrets"
+          echo "and uncomment the Slack/email notification step in the workflow."
+
+      # Uncomment and configure for Slack notifications:
+      # - name: Slack Notification
+      #   uses: 8398a7/action-slack@v3
+      #   with:
+      #     status: failure
+      #     text: "❌ VaultCloud deployment failed on branch ${{ github.ref_name }}"
+      #   env:
+      #     SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}

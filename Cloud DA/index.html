@@ -1,0 +1,721 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <meta name="description" content="VaultCloud – A secure, cloud-based password manager with AES-256 encryption, MFA, and breach detection."/>
+  <meta name="theme-color" content="#0a0e1a"/>
+  <title>VaultCloud – Secure Password Manager</title>
+
+  <!-- Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com"/>
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet"/>
+
+  <!-- CryptoJS for AES-256 encryption -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/crypto-js/4.2.0/crypto-js.min.js"></script>
+
+  <!-- Main Styles -->
+  <link rel="stylesheet" href="css/style.css"/>
+  <link rel="stylesheet" href="css/vault.css"/>
+  <link rel="stylesheet" href="css/animations.css"/>
+</head>
+<body>
+
+<!-- ─── LOADING SCREEN ─────────────────────────────── -->
+<div id="loading-screen" class="loading-screen">
+  <div class="loading-logo">
+    <div class="loading-shield">
+      <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <path d="M32 4L8 14V32C8 46 20 56 32 60C44 56 56 46 56 32V14L32 4Z" fill="url(#shieldGrad)" stroke="url(#shieldStroke)" stroke-width="1.5"/>
+        <path d="M24 32L29 37L40 26" stroke="white" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+        <defs>
+          <linearGradient id="shieldGrad" x1="8" y1="4" x2="56" y2="60" gradientUnits="userSpaceOnUse">
+            <stop stop-color="#4f46e5"/>
+            <stop offset="1" stop-color="#06b6d4"/>
+          </linearGradient>
+          <linearGradient id="shieldStroke" x1="8" y1="4" x2="56" y2="60" gradientUnits="userSpaceOnUse">
+            <stop stop-color="#818cf8"/>
+            <stop offset="1" stop-color="#22d3ee"/>
+          </linearGradient>
+        </defs>
+      </svg>
+    </div>
+    <span class="loading-brand">VaultCloud</span>
+  </div>
+  <div class="loading-bar-wrap">
+    <div class="loading-bar" id="loading-bar"></div>
+  </div>
+  <p class="loading-status" id="loading-status">Initializing secure environment…</p>
+</div>
+
+<!-- ─── AUTH SCREEN ────────────────────────────────── -->
+<div id="auth-screen" class="auth-screen hidden">
+  <!-- Background particles -->
+  <canvas id="auth-canvas"></canvas>
+
+  <div class="auth-container">
+    <div class="auth-brand">
+      <div class="brand-shield">
+        <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <path d="M32 4L8 14V32C8 46 20 56 32 60C44 56 56 46 56 32V14L32 4Z" fill="url(#sg2)" stroke="url(#ss2)" stroke-width="1.5"/>
+          <path d="M24 32L29 37L40 26" stroke="white" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+          <defs>
+            <linearGradient id="sg2" x1="8" y1="4" x2="56" y2="60" gradientUnits="userSpaceOnUse">
+              <stop stop-color="#4f46e5"/>
+              <stop offset="1" stop-color="#06b6d4"/>
+            </linearGradient>
+            <linearGradient id="ss2" x1="8" y1="4" x2="56" y2="60" gradientUnits="userSpaceOnUse">
+              <stop stop-color="#818cf8"/>
+              <stop offset="1" stop-color="#22d3ee"/>
+            </linearGradient>
+          </defs>
+        </svg>
+      </div>
+      <div class="brand-text">
+        <h1>VaultCloud</h1>
+        <p>Secure · Encrypted · Always Available</p>
+      </div>
+    </div>
+
+    <!-- Tab Switcher -->
+    <div class="auth-tabs">
+      <button class="auth-tab active" id="tab-login" onclick="switchAuthTab('login')">Sign In</button>
+      <button class="auth-tab" id="tab-signup" onclick="switchAuthTab('signup')">Create Account</button>
+    </div>
+
+    <!-- LOGIN FORM -->
+    <form id="login-form" class="auth-form" onsubmit="handleLogin(event)">
+      <div class="form-group">
+        <label for="login-email">Email Address</label>
+        <div class="input-wrap">
+          <span class="input-icon">📧</span>
+          <input type="email" id="login-email" placeholder="you@example.com" required autocomplete="email"/>
+        </div>
+      </div>
+      <div class="form-group">
+        <label for="login-master">Master Password</label>
+        <div class="input-wrap">
+          <span class="input-icon">🔑</span>
+          <input type="password" id="login-master" placeholder="Enter master password" required autocomplete="current-password"/>
+          <button type="button" class="toggle-pw" onclick="togglePwVis('login-master', this)">👁</button>
+        </div>
+      </div>
+      <div id="login-error" class="auth-error hidden"></div>
+      <button type="submit" class="btn-primary" id="login-btn">
+        <span class="btn-text">Unlock Vault</span>
+        <span class="btn-loader hidden">⟳</span>
+      </button>
+      <p class="auth-hint">Demo: <code>demo@vaultcloud.io</code> / <code>Demo@1234</code></p>
+    </form>
+
+    <!-- SIGNUP FORM -->
+    <form id="signup-form" class="auth-form hidden" onsubmit="handleSignup(event)">
+      <div class="form-group">
+        <label for="signup-name">Full Name</label>
+        <div class="input-wrap">
+          <span class="input-icon">👤</span>
+          <input type="text" id="signup-name" placeholder="John Doe" required/>
+        </div>
+      </div>
+      <div class="form-group">
+        <label for="signup-email">Email Address</label>
+        <div class="input-wrap">
+          <span class="input-icon">📧</span>
+          <input type="email" id="signup-email" placeholder="you@example.com" required/>
+        </div>
+      </div>
+      <div class="form-group">
+        <label for="signup-master">Master Password</label>
+        <div class="input-wrap">
+          <span class="input-icon">🔑</span>
+          <input type="password" id="signup-master" placeholder="Strong master password" required oninput="checkPasswordStrength(this.value)"/>
+          <button type="button" class="toggle-pw" onclick="togglePwVis('signup-master', this)">👁</button>
+        </div>
+        <div class="strength-bar-wrap">
+          <div class="strength-bar" id="strength-bar"></div>
+        </div>
+        <p class="strength-label" id="strength-label">Enter a password</p>
+      </div>
+      <div class="form-group">
+        <label for="signup-confirm">Confirm Password</label>
+        <div class="input-wrap">
+          <span class="input-icon">🔒</span>
+          <input type="password" id="signup-confirm" placeholder="Confirm master password" required/>
+        </div>
+      </div>
+      <div id="signup-error" class="auth-error hidden"></div>
+      <button type="submit" class="btn-primary" id="signup-btn">
+        <span class="btn-text">Create Secure Account</span>
+      </button>
+    </form>
+
+    <div class="auth-footer">
+      <span class="security-badge">🔒 AES-256 Encrypted</span>
+      <span class="security-badge">☁️ Cloud Synced</span>
+      <span class="security-badge">🛡 Zero-Knowledge</span>
+    </div>
+  </div>
+</div>
+
+<!-- ─── MFA SCREEN ─────────────────────────────────── -->
+<div id="mfa-screen" class="mfa-screen hidden">
+  <div class="mfa-card">
+    <div class="mfa-icon">🔐</div>
+    <h2>Two-Factor Authentication</h2>
+    <p>We've sent a 6-digit code to <strong id="mfa-email-display"></strong></p>
+    <div class="otp-inputs" id="otp-inputs">
+      <input type="text" maxlength="1" class="otp-digit" id="otp-0" oninput="otpMove(this,1)" onkeydown="otpBack(this,event,0)"/>
+      <input type="text" maxlength="1" class="otp-digit" id="otp-1" oninput="otpMove(this,2)" onkeydown="otpBack(this,event,1)"/>
+      <input type="text" maxlength="1" class="otp-digit" id="otp-2" oninput="otpMove(this,3)" onkeydown="otpBack(this,event,2)"/>
+      <input type="text" maxlength="1" class="otp-digit" id="otp-3" oninput="otpMove(this,4)" onkeydown="otpBack(this,event,3)"/>
+      <input type="text" maxlength="1" class="otp-digit" id="otp-4" oninput="otpMove(this,5)" onkeydown="otpBack(this,event,4)"/>
+      <input type="text" maxlength="1" class="otp-digit" id="otp-5" oninput="otpComplete()" onkeydown="otpBack(this,event,5)"/>
+    </div>
+    <p class="mfa-hint">Demo code: <strong id="mfa-code-hint" class="code-highlight"></strong></p>
+    <div id="mfa-error" class="auth-error hidden"></div>
+    <button class="btn-primary" onclick="verifyMFA()">Verify & Continue</button>
+    <button class="btn-ghost" onclick="resendOTP()">Resend Code</button>
+  </div>
+</div>
+
+<!-- ─── MAIN APP ───────────────────────────────────── -->
+<div id="main-app" class="main-app hidden">
+
+  <!-- SIDEBAR -->
+  <aside class="sidebar" id="sidebar">
+    <div class="sidebar-brand">
+      <div class="brand-shield sm">
+        <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <path d="M32 4L8 14V32C8 46 20 56 32 60C44 56 56 46 56 32V14L32 4Z" fill="url(#sg3)" stroke="url(#ss3)" stroke-width="1.5"/>
+          <path d="M24 32L29 37L40 26" stroke="white" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+          <defs>
+            <linearGradient id="sg3" x1="8" y1="4" x2="56" y2="60" gradientUnits="userSpaceOnUse">
+              <stop stop-color="#4f46e5"/>
+              <stop offset="1" stop-color="#06b6d4"/>
+            </linearGradient>
+            <linearGradient id="ss3" x1="8" y1="4" x2="56" y2="60" gradientUnits="userSpaceOnUse">
+              <stop stop-color="#818cf8"/>
+              <stop offset="1" stop-color="#22d3ee"/>
+            </linearGradient>
+          </defs>
+        </svg>
+      </div>
+      <span>VaultCloud</span>
+    </div>
+
+    <nav class="sidebar-nav">
+      <a href="#" class="nav-item active" id="nav-vault" onclick="showPanel('vault', this)">
+        <span class="nav-icon">🏛</span><span>My Vault</span>
+        <span class="nav-badge" id="vault-count">0</span>
+      </a>
+      <a href="#" class="nav-item" id="nav-generator" onclick="showPanel('generator', this)">
+        <span class="nav-icon">⚡</span><span>Generator</span>
+      </a>
+      <a href="#" class="nav-item" id="nav-breach" onclick="showPanel('breach', this)">
+        <span class="nav-icon">🔍</span><span>Breach Check</span>
+      </a>
+      <a href="#" class="nav-item" id="nav-activity" onclick="showPanel('activity', this)">
+        <span class="nav-icon">📋</span><span>Activity Log</span>
+        <span class="nav-badge alert" id="alert-badge" style="display:none">!</span>
+      </a>
+      <a href="#" class="nav-item" id="nav-backup" onclick="showPanel('backup', this)">
+        <span class="nav-icon">☁️</span><span>Cloud Backup</span>
+      </a>
+      <a href="#" class="nav-item" id="nav-settings" onclick="showPanel('settings', this)">
+        <span class="nav-icon">⚙️</span><span>Settings</span>
+      </a>
+    </nav>
+
+    <div class="sidebar-user">
+      <div class="user-avatar" id="sidebar-avatar"></div>
+      <div class="user-info">
+        <span class="user-name" id="sidebar-name"></span>
+        <span class="user-role">Admin • Cloud Synced</span>
+      </div>
+      <button class="btn-icon" onclick="logout()" title="Logout">⏻</button>
+    </div>
+  </aside>
+
+  <!-- MAIN CONTENT -->
+  <main class="app-main">
+
+    <!-- TOP BAR -->
+    <header class="topbar">
+      <button class="sidebar-toggle" onclick="toggleSidebar()" id="sidebar-toggle">☰</button>
+      <div class="topbar-search">
+        <span>🔍</span>
+        <input type="text" id="search-input" placeholder="Search passwords…" oninput="searchVault(this.value)"/>
+      </div>
+      <div class="topbar-actions">
+        <div class="session-timer" id="session-timer" title="Session timeout">⏱ <span id="timer-display">15:00</span></div>
+        <div class="cloud-status" id="cloud-status">
+          <span class="status-dot online"></span>
+          <span>Cloud Synced</span>
+        </div>
+        <button class="btn-icon notify-btn" id="notify-btn" title="Notifications" onclick="toggleNotifications()">🔔<span class="notify-dot" id="notify-dot" style="display:none"></span></button>
+      </div>
+    </header>
+
+    <!-- PANELS -->
+    <div class="panels-wrap">
+
+      <!-- ── VAULT PANEL ── -->
+      <section class="panel active" id="panel-vault">
+        <div class="panel-header">
+          <div>
+            <h2>My Vault</h2>
+            <p class="panel-sub">All your passwords, encrypted with AES-256.</p>
+          </div>
+          <button class="btn-primary sm" onclick="openAddModal()">＋ Add Password</button>
+        </div>
+
+        <!-- Category Filter -->
+        <div class="category-filter">
+          <button class="cat-btn active" onclick="filterCat('all', this)">All</button>
+          <button class="cat-btn" onclick="filterCat('social', this)">Social</button>
+          <button class="cat-btn" onclick="filterCat('banking', this)">Banking</button>
+          <button class="cat-btn" onclick="filterCat('work', this)">Work</button>
+          <button class="cat-btn" onclick="filterCat('shopping', this)">Shopping</button>
+          <button class="cat-btn" onclick="filterCat('other', this)">Other</button>
+        </div>
+
+        <!-- Stats Row -->
+        <div class="stats-row">
+          <div class="stat-card">
+            <div class="stat-icon purple">🔑</div>
+            <div><span class="stat-num" id="stat-total">0</span><br/><span class="stat-label">Total Passwords</span></div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-icon green">💪</div>
+            <div><span class="stat-num" id="stat-strong">0</span><br/><span class="stat-label">Strong</span></div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-icon orange">⚠️</div>
+            <div><span class="stat-num" id="stat-weak">0</span><br/><span class="stat-label">Weak / Reused</span></div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-icon cyan">🛡</div>
+            <div><span class="stat-num" id="stat-enc">AES-256</span><br/><span class="stat-label">Encryption</span></div>
+          </div>
+        </div>
+
+        <!-- Vault Items -->
+        <div class="vault-grid" id="vault-grid">
+          <!-- Populated by JS -->
+        </div>
+        <div class="vault-empty hidden" id="vault-empty">
+          <div class="empty-icon">🔐</div>
+          <p>No passwords found. Add your first one!</p>
+        </div>
+      </section>
+
+      <!-- ── GENERATOR PANEL ── -->
+      <section class="panel" id="panel-generator">
+        <div class="panel-header">
+          <div>
+            <h2>Password Generator</h2>
+            <p class="panel-sub">Generate cryptographically secure passwords.</p>
+          </div>
+        </div>
+
+        <div class="generator-card">
+          <div class="generated-pw-wrap">
+            <span class="generated-pw" id="generated-pw">Click Generate to create a password</span>
+            <button class="btn-icon" onclick="copyGenerated()" title="Copy">📋</button>
+            <button class="btn-icon" onclick="generatePassword()" title="Refresh">🔄</button>
+          </div>
+
+          <div class="pw-strength-row" id="gen-strength-row" style="display:none">
+            <div class="strength-bar-wrap">
+              <div class="strength-bar" id="gen-strength-bar"></div>
+            </div>
+            <span id="gen-strength-label"></span>
+          </div>
+
+          <div class="gen-controls">
+            <div class="gen-option">
+              <label>Length: <strong id="len-display">16</strong></label>
+              <input type="range" id="pw-length" min="8" max="64" value="16" oninput="document.getElementById('len-display').textContent=this.value"/>
+            </div>
+            <div class="gen-checkboxes">
+              <label class="check-label"><input type="checkbox" id="inc-upper" checked/> Uppercase (A-Z)</label>
+              <label class="check-label"><input type="checkbox" id="inc-lower" checked/> Lowercase (a-z)</label>
+              <label class="check-label"><input type="checkbox" id="inc-nums" checked/> Numbers (0-9)</label>
+              <label class="check-label"><input type="checkbox" id="inc-syms" checked/> Symbols (!@#$…)</label>
+            </div>
+          </div>
+          <button class="btn-primary full" onclick="generatePassword()">⚡ Generate Secure Password</button>
+          <button class="btn-ghost full" id="save-generated-btn" onclick="saveGeneratedPassword()" style="display:none">💾 Save to Vault</button>
+        </div>
+
+        <!-- History -->
+        <div class="gen-history">
+          <h3>Generated History</h3>
+          <div id="gen-history-list">
+            <p class="muted">No passwords generated yet.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- ── BREACH CHECK PANEL ── -->
+      <section class="panel" id="panel-breach">
+        <div class="panel-header">
+          <div>
+            <h2>Breach Detection</h2>
+            <p class="panel-sub">Check if your passwords or emails have been compromised.</p>
+          </div>
+        </div>
+
+        <div class="breach-card">
+          <div class="breach-tabs">
+            <button class="breach-tab active" id="btab-email" onclick="switchBreachTab('email')">Email Check</button>
+            <button class="breach-tab" id="btab-password" onclick="switchBreachTab('password')">Password Check</button>
+            <button class="breach-tab" id="btab-vault" onclick="switchBreachTab('vault')">Vault Scan</button>
+          </div>
+
+          <div id="breach-email-section">
+            <div class="input-wrap mt16">
+              <span class="input-icon">📧</span>
+              <input type="email" id="breach-email-input" placeholder="Enter email to check…"/>
+            </div>
+            <button class="btn-primary mt16" onclick="checkEmailBreach()">🔍 Check for Breaches</button>
+          </div>
+
+          <div id="breach-password-section" class="hidden">
+            <div class="breach-note">🔒 Your password is hashed locally before any check—never sent in plain text.</div>
+            <div class="input-wrap mt16">
+              <span class="input-icon">🔑</span>
+              <input type="password" id="breach-pw-input" placeholder="Enter password to check…"/>
+            </div>
+            <button class="btn-primary mt16" onclick="checkPasswordBreach()">🔍 Check Password</button>
+          </div>
+
+          <div id="breach-vault-section" class="hidden">
+            <p class="muted">Scan all vault passwords against known breach databases.</p>
+            <button class="btn-primary mt16" onclick="scanVaultBreaches()">🛡 Scan Entire Vault</button>
+          </div>
+
+          <div id="breach-result" class="breach-result hidden"></div>
+        </div>
+      </section>
+
+      <!-- ── ACTIVITY LOG PANEL ── -->
+      <section class="panel" id="panel-activity">
+        <div class="panel-header">
+          <div>
+            <h2>Activity Log</h2>
+            <p class="panel-sub">Every action is recorded for security auditing.</p>
+          </div>
+          <button class="btn-ghost sm" onclick="exportLogs()">⬇ Export</button>
+        </div>
+
+        <div class="activity-filters">
+          <select id="log-filter" onchange="filterLogs(this.value)">
+            <option value="all">All Events</option>
+            <option value="auth">Authentication</option>
+            <option value="vault">Vault Access</option>
+            <option value="security">Security</option>
+            <option value="system">System</option>
+          </select>
+          <button class="btn-ghost sm" onclick="clearLogs()">🗑 Clear</button>
+        </div>
+
+        <div class="activity-list" id="activity-list">
+          <!-- Populated by JS -->
+        </div>
+      </section>
+
+      <!-- ── CLOUD BACKUP PANEL ── -->
+      <section class="panel" id="panel-backup">
+        <div class="panel-header">
+          <div>
+            <h2>Cloud Backup</h2>
+            <p class="panel-sub">Encrypted backups stored securely in the cloud.</p>
+          </div>
+        </div>
+
+        <div class="backup-grid">
+          <div class="backup-card">
+            <div class="backup-icon">☁️</div>
+            <h3>AWS S3 Backup</h3>
+            <p>Last backup: <span id="last-backup-aws">Never</span></p>
+            <div class="backup-status" id="aws-status">
+              <span class="status-dot online"></span> Connected
+            </div>
+            <button class="btn-primary sm" onclick="runBackup('aws')">Backup Now</button>
+          </div>
+          <div class="backup-card">
+            <div class="backup-icon">🔷</div>
+            <h3>Azure Blob Backup</h3>
+            <p>Last backup: <span id="last-backup-azure">Never</span></p>
+            <div class="backup-status" id="azure-status">
+              <span class="status-dot online"></span> Connected
+            </div>
+            <button class="btn-primary sm" onclick="runBackup('azure')">Backup Now</button>
+          </div>
+          <div class="backup-card">
+            <div class="backup-icon">🔥</div>
+            <h3>Firebase Backup</h3>
+            <p>Last backup: <span id="last-backup-firebase">Never</span></p>
+            <div class="backup-status" id="firebase-status">
+              <span class="status-dot online"></span> Connected
+            </div>
+            <button class="btn-primary sm" onclick="runBackup('firebase')">Backup Now</button>
+          </div>
+        </div>
+
+        <div class="restore-section">
+          <h3>🔄 Restore from Backup</h3>
+          <div class="restore-list" id="restore-list">
+            <p class="muted">No backups available. Run a backup first.</p>
+          </div>
+        </div>
+
+        <div class="kms-section">
+          <h3>🗝 Key Management (KMS)</h3>
+          <div class="kms-grid">
+            <div class="kms-info">
+              <span class="kms-label">Encryption Algorithm</span>
+              <span class="kms-value">AES-256-GCM</span>
+            </div>
+            <div class="kms-info">
+              <span class="kms-label">Key Derivation</span>
+              <span class="kms-value">PBKDF2-SHA256 (100k iterations)</span>
+            </div>
+            <div class="kms-info">
+              <span class="kms-label">Key Storage</span>
+              <span class="kms-value">AWS KMS / Client-side only</span>
+            </div>
+            <div class="kms-info">
+              <span class="kms-label">Key Rotation</span>
+              <span class="kms-value">Every 90 days (Auto)</span>
+            </div>
+          </div>
+          <button class="btn-ghost sm" onclick="rotateKeys()">🔄 Rotate Keys Now</button>
+        </div>
+      </section>
+
+      <!-- ── SETTINGS PANEL ── -->
+      <section class="panel" id="panel-settings">
+        <div class="panel-header">
+          <div>
+            <h2>Settings</h2>
+            <p class="panel-sub">Security preferences and account management.</p>
+          </div>
+        </div>
+
+        <div class="settings-sections">
+          <!-- Security Settings -->
+          <div class="settings-group">
+            <h3>🔐 Security</h3>
+            <div class="setting-item">
+              <div>
+                <span class="setting-label">Two-Factor Authentication</span>
+                <p class="setting-desc">Add an extra layer of security to your account</p>
+              </div>
+              <label class="toggle-switch">
+                <input type="checkbox" id="mfa-toggle" checked onchange="toggleMFA(this)"/>
+                <span class="toggle-slider"></span>
+              </label>
+            </div>
+            <div class="setting-item">
+              <div>
+                <span class="setting-label">Session Timeout</span>
+                <p class="setting-desc">Automatically lock vault after inactivity</p>
+              </div>
+              <select id="timeout-select" onchange="updateTimeout(this.value)">
+                <option value="5">5 minutes</option>
+                <option value="15" selected>15 minutes</option>
+                <option value="30">30 minutes</option>
+                <option value="60">1 hour</option>
+              </select>
+            </div>
+            <div class="setting-item">
+              <div>
+                <span class="setting-label">Breach Monitoring</span>
+                <p class="setting-desc">Get alerts when your credentials are compromised</p>
+              </div>
+              <label class="toggle-switch">
+                <input type="checkbox" id="breach-monitor-toggle" checked/>
+                <span class="toggle-slider"></span>
+              </label>
+            </div>
+            <div class="setting-item">
+              <div>
+                <span class="setting-label">Device Tracking</span>
+                <p class="setting-desc">Track devices that access your vault</p>
+              </div>
+              <label class="toggle-switch">
+                <input type="checkbox" id="device-track-toggle" checked/>
+                <span class="toggle-slider"></span>
+              </label>
+            </div>
+          </div>
+
+          <!-- Cloud Settings -->
+          <div class="settings-group">
+            <h3>☁️ Cloud Sync</h3>
+            <div class="setting-item">
+              <div>
+                <span class="setting-label">Auto Cloud Sync</span>
+                <p class="setting-desc">Sync changes to cloud every 5 minutes</p>
+              </div>
+              <label class="toggle-switch">
+                <input type="checkbox" id="auto-sync-toggle" checked/>
+                <span class="toggle-slider"></span>
+              </label>
+            </div>
+            <div class="setting-item">
+              <div>
+                <span class="setting-label">Auto Backup</span>
+                <p class="setting-desc">Daily encrypted backups to all cloud providers</p>
+              </div>
+              <label class="toggle-switch">
+                <input type="checkbox" id="auto-backup-toggle" checked/>
+                <span class="toggle-slider"></span>
+              </label>
+            </div>
+          </div>
+
+          <!-- Danger Zone -->
+          <div class="settings-group danger">
+            <h3>⚠️ Danger Zone</h3>
+            <div class="setting-item">
+              <div>
+                <span class="setting-label">Export All Passwords</span>
+                <p class="setting-desc">Download encrypted vault export</p>
+              </div>
+              <button class="btn-ghost sm" onclick="exportVault()">Export</button>
+            </div>
+            <div class="setting-item">
+              <div>
+                <span class="setting-label">Delete All Passwords</span>
+                <p class="setting-desc">Permanently remove all stored passwords</p>
+              </div>
+              <button class="btn-danger sm" onclick="confirmDeleteAll()">Delete All</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+    </div><!-- /panels-wrap -->
+  </main>
+</div>
+
+<!-- ─── ADD/EDIT PASSWORD MODAL ───────────────────── -->
+<div id="pw-modal" class="modal-overlay hidden" onclick="closeModalOutside(event)">
+  <div class="modal-box" id="pw-modal-box">
+    <div class="modal-header">
+      <h3 id="modal-title">Add Password</h3>
+      <button class="btn-icon" onclick="closeModal()">✕</button>
+    </div>
+
+    <form id="pw-form" onsubmit="savePassword(event)">
+      <input type="hidden" id="pw-edit-id"/>
+
+      <div class="modal-grid">
+        <div class="form-group">
+          <label>Site / App Name *</label>
+          <div class="input-wrap">
+            <span class="input-icon">🌐</span>
+            <input type="text" id="pw-site" placeholder="e.g. Google" required/>
+          </div>
+        </div>
+        <div class="form-group">
+          <label>Category</label>
+          <select id="pw-category">
+            <option value="social">Social</option>
+            <option value="banking">Banking</option>
+            <option value="work">Work</option>
+            <option value="shopping">Shopping</option>
+            <option value="other">Other</option>
+          </select>
+        </div>
+        <div class="form-group full-span">
+          <label>Username / Email *</label>
+          <div class="input-wrap">
+            <span class="input-icon">👤</span>
+            <input type="text" id="pw-username" placeholder="Username or email" required/>
+          </div>
+        </div>
+        <div class="form-group full-span">
+          <label>Password *</label>
+          <div class="input-wrap">
+            <span class="input-icon">🔑</span>
+            <input type="password" id="pw-password" placeholder="Password" required oninput="checkModalStrength(this.value)"/>
+            <button type="button" class="toggle-pw" onclick="togglePwVis('pw-password', this)">👁</button>
+            <button type="button" class="toggle-pw" onclick="fillGenerated()" title="Generate">⚡</button>
+          </div>
+          <div class="strength-bar-wrap">
+            <div class="strength-bar" id="modal-strength-bar"></div>
+          </div>
+          <p class="strength-label" id="modal-strength-label"></p>
+        </div>
+        <div class="form-group full-span">
+          <label>Website URL</label>
+          <div class="input-wrap">
+            <span class="input-icon">🔗</span>
+            <input type="url" id="pw-url" placeholder="https://example.com"/>
+          </div>
+        </div>
+        <div class="form-group full-span">
+          <label>Notes (encrypted)</label>
+          <textarea id="pw-notes" placeholder="Additional notes…" rows="3"></textarea>
+        </div>
+      </div>
+
+      <div class="modal-footer">
+        <button type="button" class="btn-ghost" onclick="closeModal()">Cancel</button>
+        <button type="submit" class="btn-primary">Save Securely 🔒</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- ─── VIEW PASSWORD MODAL ───────────────────────── -->
+<div id="view-modal" class="modal-overlay hidden" onclick="closeViewOutside(event)">
+  <div class="modal-box" id="view-modal-box">
+    <div class="modal-header">
+      <h3 id="view-title"></h3>
+      <button class="btn-icon" onclick="closeViewModal()">✕</button>
+    </div>
+    <div class="view-grid" id="view-content"></div>
+    <div class="modal-footer">
+      <button class="btn-ghost" onclick="closeViewModal()">Close</button>
+      <button class="btn-ghost" id="view-edit-btn" onclick="">✏️ Edit</button>
+      <button class="btn-danger sm" id="view-delete-btn" onclick="">🗑 Delete</button>
+    </div>
+  </div>
+</div>
+
+<!-- ─── TOAST ──────────────────────────────────────── -->
+<div id="toast-container" class="toast-container"></div>
+
+<!-- ─── CONFIRM DIALOG ────────────────────────────── -->
+<div id="confirm-overlay" class="modal-overlay hidden">  
+  <div class="modal-box confirm-box">
+    <div class="modal-header">
+      <h3 id="confirm-title">Confirm Action</h3>
+    </div>
+    <p id="confirm-msg"></p>
+    <div class="modal-footer">
+      <button class="btn-ghost" onclick="confirmCancel()">Cancel</button>
+      <button class="btn-danger" id="confirm-ok-btn">Confirm</button>
+    </div>
+  </div>
+</div>
+
+<!-- Scripts -->
+<script src="js/crypto.js"></script>
+<script src="js/auth.js"></script>
+<script src="js/vault.js"></script>
+<script src="js/generator.js"></script>
+<script src="js/breach.js"></script>
+<script src="js/activity.js"></script>
+<script src="js/backup.js"></script>
+<script src="js/session.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
